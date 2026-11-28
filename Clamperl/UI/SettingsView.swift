@@ -14,7 +14,7 @@ struct SettingsView: View {
                 appsSettings
             }
         }
-        .frame(width: 440, height: 560)
+        .frame(width: 440, height: 520)
     }
 
     private var powerSettings: some View {
@@ -38,14 +38,13 @@ struct SettingsView: View {
                 }
 
                 Toggle("Dim display & keyboard on lid close", isOn: $engine.smartDimming)
-                Toggle("Stop session when unplugged from dock", isOn: $engine.autoPauseWhenUndocked)
             } header: {
-                Text("Clamshell & Dock")
+                Text("Clamshell")
             } footer: {
                 Text(
                     engine.hasPasswordlessPmset
-                        ? "Keeps your Mac awake with the lid closed and always restores normal sleep on stop, quit, or critical thermals."
-                        : "Enable the one-time helper so Clamperl can keep your Mac awake with the lid closed even without an external display."
+                        ? "Steps aside automatically when plugged into an external monitor and power, and restores normal sleep on stop, quit, or critical thermals."
+                        : "Enable the one-time helper so Clamperl can keep your Mac awake with the lid closed without an external monitor."
                 )
             }
 

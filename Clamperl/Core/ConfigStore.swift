@@ -4,7 +4,6 @@ struct ClamperlConfig: Codable, Equatable, Sendable {
     var watchApprovedApps: Bool = true
     var autoAwakeOnlyOnAC: Bool = false
     var smartDimming: Bool = true
-    var autoPauseWhenUndocked: Bool = false
     var lowBatteryCutoff: Int = 20
     var sleepAtLowBattery: Bool = true
     var approvedApps: [ApprovedApp] = []

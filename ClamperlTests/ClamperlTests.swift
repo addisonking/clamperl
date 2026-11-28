@@ -149,21 +149,38 @@ struct ClamperlTests {
         #expect(engine.menuBarSymbol == "eye.slash")
     }
 
-    @Test func thunderboltUndockPausesWhenEnabled() {
+    @Test func nativeClamshellWithExternalMonitorStepsAsideAutomatically() {
         let engine = ClamperlEngine(dryRun: true)
-        engine.autoPauseWhenUndocked = true
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 90, isOnACPower: true, isThunderboltDocked: true))
+        engine.smartDimming = true
+
+        // Docked to external monitor + AC with lid closed -> steps aside from lid override & dimming
+        engine.applyPowerSnapshot(
+            PowerSnapshot(
+                batteryPercent: 100,
+                isOnACPower: true,
+                isThunderboltDocked: true,
+                hasExternalDisplay: true,
+                isClamshellClosed: true
+            )
+        )
         engine.startManualSession(duration: .hour2)
         #expect(engine.isAwake)
+        #expect(!engine.isUsingLidClosedOverride)
+        #expect(!engine.isDimmed)
 
-        // Unplugging from Thunderbolt dock stops session and shows notice
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 90, isOnACPower: false, isThunderboltDocked: false))
-        #expect(!engine.isAwake)
-        #expect(engine.safetyNoticeKind == .undocked)
-
-        // Re-docking clears notice automatically
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 90, isOnACPower: true, isThunderboltDocked: true))
-        #expect(engine.safetyNoticeKind == nil)
+        // Unplugged from monitor with lid still closed -> seamlessly takes over lid override & dims
+        engine.applyPowerSnapshot(
+            PowerSnapshot(
+                batteryPercent: 95,
+                isOnACPower: false,
+                isThunderboltDocked: false,
+                hasExternalDisplay: false,
+                isClamshellClosed: true
+            )
+        )
+        #expect(engine.isAwake)
+        #expect(engine.isUsingLidClosedOverride)
+        #expect(engine.isDimmed)
     }
 
     @Test func thermalProtectionTriggersOnlyWhenLidClosed() {
@@ -199,7 +216,6 @@ struct ClamperlTests {
         // Saving custom config survives reload cleanly
         var custom = initial
         custom.lowBatteryCutoff = 35
-        custom.autoPauseWhenUndocked = true
         custom.autoAwakeOnlyOnAC = true
         custom.approvedApps = [
             ApprovedApp(bundleIdentifier: "com.t3tools.t3code", name: "T3 Code", isEnabled: true),

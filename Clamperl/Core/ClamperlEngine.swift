@@ -45,13 +45,11 @@ enum AwakeTrigger: Equatable, Sendable {
 enum SafetyNoticeKind: Equatable, Sendable {
     case lowBattery(Int)
     case thermal
-    case undocked
 
     var message: String {
         switch self {
         case .lowBattery(let pct): "Battery at \(pct)% — sleep restored"
         case .thermal: "Thermal limit reached — sleep restored"
-        case .undocked: "Stopped after undocking"
         }
     }
 }
@@ -76,8 +74,9 @@ final class ClamperlEngine {
     private(set) var isDimmed = false
     private(set) var hasPasswordlessPmset = false
 
-    // Observable side-effect counter for deterministic unit testing without touching real hardware
+    // Observable side-effect trackers for deterministic unit testing without touching real hardware
     private(set) var simulatedSleepNowCount = 0
+    private(set) var isUsingLidClosedOverride = false
 
     var safetyNotice: String? { safetyNoticeKind?.message }
 
@@ -99,12 +98,6 @@ final class ClamperlEngine {
         }
     }
     var smartDimming: Bool {
-        didSet {
-            persistConfig()
-            reevaluate()
-        }
-    }
-    var autoPauseWhenUndocked: Bool {
         didSet {
             persistConfig()
             reevaluate()
@@ -157,7 +150,6 @@ final class ClamperlEngine {
             watchApprovedApps = true
             autoAwakeOnlyOnAC = false
             smartDimming = true
-            autoPauseWhenUndocked = false
             lowBatteryCutoff = 20
             sleepAtLowBattery = true
             launchAtLogin = false
@@ -173,7 +165,6 @@ final class ClamperlEngine {
         watchApprovedApps = config.watchApprovedApps
         autoAwakeOnlyOnAC = config.autoAwakeOnlyOnAC
         smartDimming = config.smartDimming
-        autoPauseWhenUndocked = config.autoPauseWhenUndocked
         lowBatteryCutoff = max(10, min(50, config.lowBatteryCutoff))
         sleepAtLowBattery = config.sleepAtLowBattery
         launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -215,7 +206,6 @@ final class ClamperlEngine {
                 watchApprovedApps: watchApprovedApps,
                 autoAwakeOnlyOnAC: autoAwakeOnlyOnAC,
                 smartDimming: smartDimming,
-                autoPauseWhenUndocked: autoPauseWhenUndocked,
                 lowBatteryCutoff: lowBatteryCutoff,
                 sleepAtLowBattery: sleepAtLowBattery,
                 approvedApps: approvedApps
@@ -317,6 +307,7 @@ final class ClamperlEngine {
         trigger = .inactive
         remainingSeconds = nil
         isDimmed = false
+        isUsingLidClosedOverride = false
 
         if !isDryRun {
             sleepController.release()
@@ -402,16 +393,6 @@ final class ClamperlEngine {
         if case .thermal = safetyNoticeKind, !next.isThermallyCritical || !next.isClamshellClosed {
             safetyNoticeKind = nil
         }
-        if case .undocked = safetyNoticeKind, next.isThunderboltDocked {
-            safetyNoticeKind = nil
-        }
-
-        // Undocked from Thunderbolt dock -> stop active session if user enabled that rule
-        if previous.isThunderboltDocked && !next.isThunderboltDocked && autoPauseWhenUndocked && isAwake {
-            stopAll()
-            safetyNoticeKind = .undocked
-            return
-        }
 
         reevaluate()
     }
@@ -463,6 +444,7 @@ final class ClamperlEngine {
                     brightnessController.restore()
                 }
                 isDimmed = false
+                isUsingLidClosedOverride = false
             }
             trigger = .inactive
             return
@@ -471,16 +453,21 @@ final class ClamperlEngine {
         safetyNoticeKind = nil
         trigger = desiredTrigger
 
+        // When docked to an external monitor + AC, macOS native clamshell handles lid-closed automatically.
+        // Step aside from pmset disablesleep and lid-dimming until unplugged from the monitor.
+        let inNativeClamshell = power.isOnACPower && power.hasExternalDisplay
+        isUsingLidClosedOverride = !inNativeClamshell
+
         if !isDryRun {
             sleepController.engage(
                 reason: desiredTrigger.badgeText,
                 keepDisplayAwake: !smartDimming,
-                allowLidClosed: true
+                allowLidClosed: !inNativeClamshell
             )
         }
 
-        // Smart power saving: ONLY dim screen & keyboard backlight when the lid is closed
-        let shouldDim = smartDimming && power.isClamshellClosed
+        // Smart power saving: ONLY dim built-in screen & keyboard when lid is closed without an external display
+        let shouldDim = smartDimming && power.isClamshellClosed && !inNativeClamshell
         if shouldDim && !isDimmed {
             if !isDryRun {
                 brightnessController.dimForPowerSaving(displayTarget: 0.0, keyboardTarget: 0.0)
