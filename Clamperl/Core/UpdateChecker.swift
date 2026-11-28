@@ -10,7 +10,7 @@ struct ReleaseInfo: Sendable, Equatable {
 @Observable
 @MainActor
 final class UpdateChecker {
-    static let repo = "addisonking/insom"
+    static let repo = "addisonking/clamperl"
 
     private(set) var availableRelease: ReleaseInfo?
     private(set) var isChecking = false
@@ -30,7 +30,7 @@ final class UpdateChecker {
         guard let url = URL(string: "https://api.github.com/repos/\(Self.repo)/releases/latest") else { return }
         var req = URLRequest(url: url)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("Insom/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        req.setValue("Clamperl/\(currentVersion)", forHTTPHeaderField: "User-Agent")
 
         do {
             let (data, response) = try await URLSession.shared.data(for: req)
@@ -56,8 +56,6 @@ final class UpdateChecker {
         }
     }
 
-    /// Parses a GitHub `/releases/latest` JSON payload and returns a `ReleaseInfo`
-    /// only when the remote version is strictly newer than `currentVersion` and ships a `.zip` asset.
     static func parseRelease(from data: Data, currentVersion: String) -> ReleaseInfo? {
         guard let payload = try? JSONDecoder().decode(GitHubRelease.self, from: data) else {
             return nil
@@ -76,8 +74,6 @@ final class UpdateChecker {
         remote.compare(current, options: .numeric) == .orderedDescending
     }
 
-    /// Unpacks a downloaded `.zip` into a staging directory, verifies `Insom.app`,
-    /// strips quarantine xattrs, and applies an ad-hoc signature so macOS launches it cleanly.
     static func unpackAndPrepareApp(fromZip zipURL: URL, into workDir: URL) throws -> URL {
         try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
 
@@ -90,7 +86,7 @@ final class UpdateChecker {
             throw UpdateError.unpackFailed
         }
 
-        let newApp = workDir.appendingPathComponent("Insom.app")
+        let newApp = workDir.appendingPathComponent("Clamperl.app")
         guard FileManager.default.fileExists(atPath: newApp.path) else {
             throw UpdateError.appMissing
         }
@@ -114,9 +110,8 @@ final class UpdateChecker {
         return newApp
     }
 
-    /// Atomically replaces `targetApp` with `stagedApp` with rollback on failure.
     static func atomicSwapScript(pid: Int32, stagedApp: URL, targetApp: URL) -> String {
-        let backupPath = targetApp.path + ".insom-backup"
+        let backupPath = targetApp.path + ".clamperl-backup"
         return """
         while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done
         rm -rf "\(backupPath)"
@@ -132,13 +127,12 @@ final class UpdateChecker {
         """
     }
 
-    /// Downloads the unsigned GitHub Release zip, prepares it, swaps the bundle atomically, and relaunches.
     func installAvailableUpdate() async {
         guard let release = availableRelease, !isUpdating else { return }
         let currentApp = Bundle.main.bundleURL
         let parentDir = currentApp.deletingLastPathComponent().path
         guard FileManager.default.isWritableFile(atPath: parentDir) else {
-            statusMessage = "Move Insom to /Applications to update"
+            statusMessage = "Move Clamperl to /Applications to update"
             return
         }
 
@@ -148,7 +142,7 @@ final class UpdateChecker {
         do {
             let (tmpZip, _) = try await URLSession.shared.download(from: release.downloadURL)
             let workDir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("insom-update-\(UUID().uuidString)")
+                .appendingPathComponent("clamperl-update-\(UUID().uuidString)")
             let newApp = try Self.unpackAndPrepareApp(fromZip: tmpZip, into: workDir)
 
             let script = Self.atomicSwapScript(

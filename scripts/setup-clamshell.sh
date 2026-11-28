@@ -2,11 +2,11 @@
 set -euo pipefail
 
 # Grants the current user passwordless access ONLY to `pmset -a disablesleep 0|1`
-# so Insom can safely keep your MacBook awake with the lid closed and always restore it.
-SUDOERS_FILE="/etc/sudoers.d/insom"
+# so Clamperl can safely keep your MacBook awake with the lid closed and always restore it.
+SUDOERS_FILE="/etc/sudoers.d/clamperl"
 USER_NAME="${SUDO_USER:-$USER}"
 
-echo "Installing Insom lid-closed helper for user: $USER_NAME"
+echo "Installing Clamperl lid-closed helper for user: $USER_NAME"
 TMP_FILE=$(mktemp)
 cat > "$TMP_FILE" <<EOF
 $USER_NAME ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0
@@ -16,4 +16,4 @@ EOF
 visudo -cf "$TMP_FILE"
 sudo install -m 0440 -o root -g wheel "$TMP_FILE" "$SUDOERS_FILE"
 rm -f "$TMP_FILE"
-echo "Done. Insom can now safely manage lid-closed sleep."
+echo "Done. Clamperl can now safely manage lid-closed sleep."

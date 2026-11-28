@@ -1,4 +1,4 @@
-name: Insom
+name: Clamperl
 options:
   bundleIdPrefix: com.addisonking
   deploymentTarget:
@@ -12,7 +12,7 @@ settings:
     MACOSX_DEPLOYMENT_TARGET: "27.0"
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
-    PRODUCT_NAME: Insom
+    PRODUCT_NAME: Clamperl
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     CODE_SIGN_STYLE: Automatic
@@ -21,23 +21,23 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
 
 targets:
-  Insom:
+  Clamperl:
     type: application
     platform: macOS
     sources:
-      - path: Insom
+      - path: Clamperl
     settings:
       base:
-        INFOPLIST_FILE: Insom/App/Info.plist
-        PRODUCT_BUNDLE_IDENTIFIER: com.addisonking.insom
+        INFOPLIST_FILE: Clamperl/App/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.addisonking.clamperl
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
           - "@executable_path/../Frameworks"
     info:
-      path: Insom/App/Info.plist
+      path: Clamperl/App/Info.plist
       properties:
-        CFBundleName: Insom
-        CFBundleDisplayName: Insom
+        CFBundleName: Clamperl
+        CFBundleDisplayName: Clamperl
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSMinimumSystemVersion: "$(MACOSX_DEPLOYMENT_TARGET)"
@@ -50,17 +50,17 @@ targets:
       - sdk: AppKit.framework
       - sdk: SwiftUI.framework
 
-  InsomTests:
+  ClamperlTests:
     type: bundle.unit-test
     platform: macOS
     sources:
-      - path: InsomTests
+      - path: ClamperlTests
     dependencies:
-      - target: Insom
+      - target: Clamperl
     settings:
       base:
-        PRODUCT_NAME: InsomTests
-        PRODUCT_BUNDLE_IDENTIFIER: com.addisonking.insom.tests
+        PRODUCT_NAME: ClamperlTests
+        PRODUCT_BUNDLE_IDENTIFIER: com.addisonking.clamperl.tests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Insom.app/Contents/MacOS/Insom"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Clamperl.app/Contents/MacOS/Clamperl"
         BUNDLE_LOADER: "$(TEST_HOST)"

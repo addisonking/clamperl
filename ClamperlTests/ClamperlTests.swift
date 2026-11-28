@@ -1,9 +1,9 @@
 import Foundation
 import Testing
-@testable import Insom
+@testable import Clamperl
 
 @MainActor
-struct InsomTests {
+struct ClamperlTests {
     @Test func powerSummaryReflectsDockACAndBattery() {
         var docked = PowerSnapshot()
         docked.isThunderboltDocked = true
@@ -24,7 +24,7 @@ struct InsomTests {
     }
 
     @Test func manualTimedSessionExtendAndExpire() {
-        let engine = InsomEngine(dryRun: true)
+        let engine = ClamperlEngine(dryRun: true)
         #expect(!engine.isAwake)
         #expect(engine.menuBarSymbol == "eye.slash")
         #expect(engine.menuBarTimerText == nil)
@@ -46,7 +46,7 @@ struct InsomTests {
     }
 
     @Test func indefiniteSessionSwitchToggle() {
-        let engine = InsomEngine(dryRun: true)
+        let engine = ClamperlEngine(dryRun: true)
         engine.startManualSession(duration: .indefinite)
         #expect(engine.isAwake)
         #expect(engine.trigger == .manual(.indefinite))
@@ -60,7 +60,7 @@ struct InsomTests {
     }
 
     @Test func approvedAppsAutoAwakePauseAndResume() {
-        let engine = InsomEngine(dryRun: true)
+        let engine = ClamperlEngine(dryRun: true)
         let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
 
         engine.applyActiveApprovedApps([app])
@@ -73,18 +73,18 @@ struct InsomTests {
         engine.applyActiveApprovedApps([app])
         #expect(!engine.isAwake)
 
-        // Flipping switch back ON resumes Auto (so quitting the app still stops Insom!)
+        // Flipping switch back ON resumes Auto (so quitting the app still stops Clamperl)
         engine.setMasterSwitch(true)
         #expect(engine.isAwake)
         #expect(engine.trigger == .approvedApps(["Agent"]))
 
-        // Quitting the app now turns Insom off automatically
+        // Quitting the app now turns Clamperl off automatically
         engine.applyActiveApprovedApps([])
         #expect(!engine.isAwake)
     }
 
     @Test func autoAwakeOnlyOnACRespectsPowerSource() {
-        let engine = InsomEngine(dryRun: true)
+        let engine = ClamperlEngine(dryRun: true)
         engine.autoAwakeOnlyOnAC = true
         let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
 
@@ -104,7 +104,7 @@ struct InsomTests {
     }
 
     @Test func brightnessDimsOnlyWhenLidClosed() {
-        let engine = InsomEngine(dryRun: true)
+        let engine = ClamperlEngine(dryRun: true)
         engine.smartDimming = true
         engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: false))
 
@@ -123,7 +123,7 @@ struct InsomTests {
     }
 
     @Test func lowBatteryCutoffSleepsAndClearsNoticeOnAC() {
-        let engine = InsomEngine(dryRun: true)
+        let engine = ClamperlEngine(dryRun: true)
         engine.lowBatteryCutoff = 20
         engine.sleepAtLowBattery = true
         engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 50, isOnACPower: false))
@@ -150,7 +150,7 @@ struct InsomTests {
     }
 
     @Test func thunderboltUndockPausesWhenEnabled() {
-        let engine = InsomEngine(dryRun: true)
+        let engine = ClamperlEngine(dryRun: true)
         engine.autoPauseWhenUndocked = true
         engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 90, isOnACPower: true, isThunderboltDocked: true))
         engine.startManualSession(duration: .hour2)
@@ -167,7 +167,7 @@ struct InsomTests {
     }
 
     @Test func thermalProtectionTriggersOnlyWhenLidClosed() {
-        let engine = InsomEngine(dryRun: true)
+        let engine = ClamperlEngine(dryRun: true)
         engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true, isClamshellClosed: false, thermalState: .critical))
         engine.startManualSession(duration: .hour1)
         #expect(engine.isAwake)
@@ -184,7 +184,7 @@ struct InsomTests {
 
     @Test func approvedAppsListAllowsEmptyPersistence() {
         let watcher = AppWatcher()
-        let testID = "com.example.insom.testapp"
+        let testID = "com.example.clamperl.testapp"
         watcher.add(bundleIdentifier: testID, name: "Test Agent")
         #expect(watcher.approvedApps.contains { $0.bundleIdentifier == testID && $0.isEnabled })
 
@@ -199,15 +199,15 @@ struct InsomTests {
         let json = """
         {
           "tag_name": "v1.1.0",
-          "html_url": "https://github.com/addisonking/insom/releases/tag/v1.1.0",
+          "html_url": "https://github.com/addisonking/clamperl/releases/tag/v1.1.0",
           "assets": [
             {
-              "name": "Insom.dmg",
-              "browser_download_url": "https://github.com/addisonking/insom/releases/download/v1.1.0/Insom.dmg"
+              "name": "Clamperl.dmg",
+              "browser_download_url": "https://github.com/addisonking/clamperl/releases/download/v1.1.0/Clamperl.dmg"
             },
             {
-              "name": "Insom.zip",
-              "browser_download_url": "https://github.com/addisonking/insom/releases/download/v1.1.0/Insom.zip"
+              "name": "Clamperl.zip",
+              "browser_download_url": "https://github.com/addisonking/clamperl/releases/download/v1.1.0/Clamperl.zip"
             }
           ]
         }
@@ -215,7 +215,7 @@ struct InsomTests {
 
         let newer = UpdateChecker.parseRelease(from: json, currentVersion: "1.0.0")
         #expect(newer?.version == "1.1.0")
-        #expect(newer?.downloadURL.lastPathComponent == "Insom.zip")
+        #expect(newer?.downloadURL.lastPathComponent == "Clamperl.zip")
 
         // Same or older version should not offer an update
         #expect(UpdateChecker.parseRelease(from: json, currentVersion: "1.1.0") == nil)
@@ -226,18 +226,18 @@ struct InsomTests {
 
     @Test func updateCheckerUnpacksClearsQuarantineAndAtomicallySwapsLocalBuild() throws {
         let fm = FileManager.default
-        let sandbox = fm.temporaryDirectory.appendingPathComponent("insom-updater-test-\(UUID().uuidString)")
+        let sandbox = fm.temporaryDirectory.appendingPathComponent("clamperl-updater-test-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: sandbox) }
 
-        let oldApp = sandbox.appendingPathComponent("target/Insom.app")
-        let srcApp = sandbox.appendingPathComponent("release/Insom.app")
+        let oldApp = sandbox.appendingPathComponent("target/Clamperl.app")
+        let srcApp = sandbox.appendingPathComponent("release/Clamperl.app")
         try fm.createDirectory(at: oldApp.appendingPathComponent("Contents"), withIntermediateDirectories: true)
         try fm.createDirectory(at: srcApp.appendingPathComponent("Contents"), withIntermediateDirectories: true)
         try "1.0.0".write(to: oldApp.appendingPathComponent("Contents/version.txt"), atomically: true, encoding: .utf8)
         try "1.1.0".write(to: srcApp.appendingPathComponent("Contents/version.txt"), atomically: true, encoding: .utf8)
 
-        // Package zip identically to release.yml (`ditto -c -k --sequesterRsrc --keepParent`)
-        let zipURL = sandbox.appendingPathComponent("Insom.zip")
+        // Package zip identically to package-release.sh (`ditto -c -k --sequesterRsrc --keepParent`)
+        let zipURL = sandbox.appendingPathComponent("Clamperl.zip")
         let pack = Process()
         pack.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         pack.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", srcApp.path, zipURL.path]
@@ -262,6 +262,6 @@ struct InsomTests {
 
         let updatedVersion = try String(contentsOf: oldApp.appendingPathComponent("Contents/version.txt"), encoding: .utf8)
         #expect(updatedVersion == "1.1.0")
-        #expect(!fm.fileExists(atPath: oldApp.path + ".insom-backup"))
+        #expect(!fm.fileExists(atPath: oldApp.path + ".clamperl-backup"))
     }
 }

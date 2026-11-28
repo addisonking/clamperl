@@ -16,12 +16,12 @@ enum SnapshotRenderer {
         let outDir = URL(fileURLWithPath: directoryPath, isDirectory: true)
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
-        let idleEngine = InsomEngine(dryRun: true)
-        let timerEngine = InsomEngine(dryRun: true)
+        let idleEngine = ClamperlEngine(dryRun: true)
+        let timerEngine = ClamperlEngine(dryRun: true)
         timerEngine.startManualSession(duration: .hour1)
         timerEngine.extendTimer(bySeconds: 1800)
 
-        let autoEngine = InsomEngine(dryRun: true)
+        let autoEngine = ClamperlEngine(dryRun: true)
         autoEngine.applyActiveApprovedApps([
             ApprovedApp(bundleIdentifier: "com.t3tools.t3code", name: "T3 Code", isEnabled: true),
             ApprovedApp(bundleIdentifier: "com.mitchellh.ghostty", name: "Ghostty", isEnabled: true),
@@ -48,7 +48,7 @@ enum SnapshotRenderer {
             to: outDir.appendingPathComponent("popover-idle-light.png")
         )
 
-        let settingsEngine = InsomEngine(dryRun: true)
+        let settingsEngine = ClamperlEngine(dryRun: true)
         renderWindow(
             view: SettingsView(engine: settingsEngine),
             appearance: .darkAqua,
@@ -64,7 +64,7 @@ enum SnapshotRenderer {
         let outDir = URL(fileURLWithPath: directoryPath, isDirectory: true)
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
-        let engine = InsomEngine(dryRun: true)
+        let engine = ClamperlEngine(dryRun: true)
         let view = popoverCanvas(view: MenuBarPopoverView(engine: engine), isDark: true)
 
         let host = NSHostingView(rootView: view)
@@ -207,7 +207,7 @@ enum SnapshotRenderer {
             backing: .buffered,
             defer: false
         )
-        window.title = "Insom Settings"
+        window.title = "Clamperl Settings"
         window.isOpaque = styleMask != [.borderless]
         window.backgroundColor = styleMask == [.borderless] ? .clear : .windowBackgroundColor
         window.ignoresMouseEvents = true

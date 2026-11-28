@@ -26,14 +26,14 @@ final class SleepController {
             let sysStatus = IOPMAssertionCreateWithName(
                 kIOPMAssertionTypePreventSystemSleep as CFString,
                 IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                "Insom: \(reason)" as CFString,
+                "Clamperl: \(reason)" as CFString,
                 &systemAssertionID
             )
             if sysStatus != kIOReturnSuccess {
                 _ = IOPMAssertionCreateWithName(
                     kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
                     IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                    "Insom: \(reason)" as CFString,
+                    "Clamperl: \(reason)" as CFString,
                     &systemAssertionID
                 )
             }
@@ -43,7 +43,7 @@ final class SleepController {
             _ = IOPMAssertionCreateWithName(
                 kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
                 IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                "Insom Display: \(reason)" as CFString,
+                "Clamperl Display: \(reason)" as CFString,
                 &displayAssertionID
             )
         } else if !keepDisplayAwake && displayAssertionID != 0 {
@@ -99,7 +99,7 @@ final class SleepController {
     static func installClamshellHelperPrompt() -> Bool {
         let user = NSUserName()
         let rule = "\(user) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0\\n\(user) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1\\n"
-        let cmd = "printf '\(rule)' > /etc/sudoers.d/insom && chmod 0440 /etc/sudoers.d/insom && visudo -cf /etc/sudoers.d/insom"
+        let cmd = "printf '\(rule)' > /etc/sudoers.d/clamperl && chmod 0440 /etc/sudoers.d/clamperl && visudo -cf /etc/sudoers.d/clamperl"
         let appleScript = "do shell script \"\(cmd)\" with administrator privileges"
 
         var error: NSDictionary?

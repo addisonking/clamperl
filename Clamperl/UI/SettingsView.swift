@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct SettingsView: View {
-    @Bindable var engine: InsomEngine
+    @Bindable var engine: ClamperlEngine
 
     var body: some View {
         TabView {
@@ -45,7 +45,7 @@ struct SettingsView: View {
                 Text(
                     engine.hasPasswordlessPmset
                         ? "Keeps your Mac awake with the lid closed and always restores normal sleep on stop, quit, or critical thermals."
-                        : "Enable the one-time helper so Insom can keep your Mac awake with the lid closed even without an external display."
+                        : "Enable the one-time helper so Clamperl can keep your Mac awake with the lid closed even without an external display."
                 )
             }
 
@@ -72,7 +72,7 @@ struct SettingsView: View {
             } header: {
                 Text("Battery Safety")
             } footer: {
-                Text("On battery, Insom ends active sessions at \(engine.lowBatteryCutoff)% so your MacBook never drains in a bag.")
+                Text("On battery, Clamperl ends active sessions at \(engine.lowBatteryCutoff)% so your MacBook never drains in a bag.")
             }
 
             Section("General") {

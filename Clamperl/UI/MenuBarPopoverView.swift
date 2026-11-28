@@ -2,16 +2,16 @@ import AppKit
 import SwiftUI
 
 struct MenuBarPopoverView: View {
-    @Bindable var engine: InsomEngine
+    @Bindable var engine: ClamperlEngine
     @Environment(\.openSettings) private var openSettings
 
     private let timerPresets: [SessionDuration] = [.min30, .hour1, .hour2, .hour4]
 
     var body: some View {
         VStack(spacing: 0) {
-            // Header: Title + master switch (ON = indefinite awake, OFF = stop)
+            // Clean nameless header: action label + master switch
             HStack(spacing: 8) {
-                Text("Insom")
+                Text("Keep Awake")
                     .font(.system(size: 13, weight: .semibold))
 
                 Spacer()
@@ -85,13 +85,13 @@ struct MenuBarPopoverView: View {
                     }
                 }
 
-                MenuActionRow(title: "Insom Settings…", shortcut: "⌘,") {
+                MenuActionRow(title: "Settings…", shortcut: "⌘,") {
                     openSettings()
                     NSApp.activate()
                 }
                 .keyboardShortcut(",", modifiers: .command)
 
-                MenuActionRow(title: "Quit Insom", shortcut: "⌘Q") {
+                MenuActionRow(title: "Quit", shortcut: "⌘Q") {
                     engine.shutdownCleanup()
                     NSApplication.shared.terminate(nil)
                 }

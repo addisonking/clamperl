@@ -30,16 +30,13 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Build Insom (Release)
+      - name: Build Clamperl (Release)
         run: |
-          TAG_NAME="${GITHUB_REF_NAME}"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG_NAME="${{ github.event.inputs.tag }}"
-          fi
+          TAG_NAME="${{ github.event.inputs.tag }}"
           VERSION="${TAG_NAME#v}"
           xcodebuild \
-            -project Insom.xcodeproj \
-            -scheme Insom \
+            -project Clamperl.xcodeproj \
+            -scheme Clamperl \
             -configuration Release \
             -derivedDataPath build/DerivedData \
             MARKETING_VERSION="$VERSION" \
@@ -49,18 +46,18 @@ jobs:
 
       - name: Package zip and DMG
         run: |
-          APP_PATH="build/DerivedData/Build/Products/Release/Insom.app"
+          APP_PATH="build/DerivedData/Build/Products/Release/Clamperl.app"
           mkdir -p dist
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" dist/Insom.zip
-          hdiutil create -volname "Insom" -srcfolder "$APP_PATH" -ov -format UDZO dist/Insom.dmg
-          shasum -a 256 dist/Insom.zip dist/Insom.dmg > dist/checksums.txt
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" dist/Clamperl.zip
+          hdiutil create -volname "Clamperl" -srcfolder "$APP_PATH" -ov -format UDZO dist/Clamperl.dmg
+          shasum -a 256 dist/Clamperl.zip dist/Clamperl.dmg > dist/checksums.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
+          tag_name: ${{ github.event.inputs.tag }}
           generate_release_notes: true
           files: |
-            dist/Insom.zip
-            dist/Insom.dmg
+            dist/Clamperl.zip
+            dist/Clamperl.dmg
             dist/checksums.txt

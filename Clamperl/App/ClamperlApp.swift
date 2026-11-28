@@ -2,7 +2,7 @@ import AppKit
 import Darwin
 import SwiftUI
 
-final class InsomAppDelegate: NSObject, NSApplicationDelegate {
+final class ClamperlAppDelegate: NSObject, NSApplicationDelegate {
     var onTerminate: (() -> Void)?
     private var signalSources: [DispatchSourceSignal] = []
 
@@ -26,9 +26,9 @@ final class InsomAppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct InsomApp: App {
-    @NSApplicationDelegateAdaptor(InsomAppDelegate.self) private var appDelegate
-    @State private var engine: InsomEngine
+struct ClamperlApp: App {
+    @NSApplicationDelegateAdaptor(ClamperlAppDelegate.self) private var appDelegate
+    @State private var engine: ClamperlEngine
 
     init() {
         let args = CommandLine.arguments
@@ -42,7 +42,7 @@ struct InsomApp: App {
         }
 
         let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        let created = InsomEngine(demoMode: isTesting)
+        let created = ClamperlEngine(demoMode: isTesting)
         _engine = State(initialValue: created)
     }
 

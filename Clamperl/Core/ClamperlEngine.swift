@@ -58,7 +58,7 @@ enum SafetyNoticeKind: Equatable, Sendable {
 
 @Observable
 @MainActor
-final class InsomEngine {
+final class ClamperlEngine {
     let powerMonitor = PowerMonitor()
     let sleepController = SleepController()
     let brightnessController = BrightnessController()
@@ -160,13 +160,13 @@ final class InsomEngine {
     private var isDryRun = false
 
     private enum Keys {
-        static let duration = "insom.pref.duration"
-        static let watchApps = "insom.pref.watchApps"
-        static let autoAwakeOnlyOnAC = "insom.pref.autoAwakeOnlyOnAC"
-        static let smartDimming = "insom.pref.smartDimming"
-        static let pauseUndocked = "insom.pref.pauseUndocked"
-        static let batteryCutoff = "insom.pref.batteryCutoff"
-        static let sleepAtLowBattery = "insom.pref.sleepAtLowBattery"
+        static let duration = "clamperl.pref.duration"
+        static let watchApps = "clamperl.pref.watchApps"
+        static let autoAwakeOnlyOnAC = "clamperl.pref.autoAwakeOnlyOnAC"
+        static let smartDimming = "clamperl.pref.smartDimming"
+        static let pauseUndocked = "clamperl.pref.pauseUndocked"
+        static let batteryCutoff = "clamperl.pref.batteryCutoff"
+        static let sleepAtLowBattery = "clamperl.pref.sleepAtLowBattery"
     }
 
     init(demoMode: Bool = false, dryRun: Bool = false) {

@@ -10,7 +10,7 @@ struct ApprovedApp: Identifiable, Codable, Equatable, Sendable {
 
 @MainActor
 final class AppWatcher {
-    private static let storageKey = "insom.approvedApps.v2"
+    private static let storageKey = "clamperl.approvedApps.v2"
 
     static let defaultApps: [ApprovedApp] = []
 
