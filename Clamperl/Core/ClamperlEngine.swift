@@ -69,6 +69,7 @@ final class ClamperlEngine {
     // Session state
     private(set) var trigger: AwakeTrigger = .inactive
     private(set) var remainingSeconds: Int?
+    private(set) var isInUnplugGrace = false
     private(set) var safetyNoticeKind: SafetyNoticeKind?
     private(set) var power = PowerSnapshot()
     private(set) var approvedApps: [ApprovedApp] = []
@@ -86,15 +87,34 @@ final class ClamperlEngine {
     var selectedDuration: SessionDuration = .hour1
     var watchApprovedApps: Bool {
         didSet {
-            persistConfig()
             if watchApprovedApps {
                 isAutoAwakePaused = false
+            } else {
+                clearUnplugGrace()
             }
+            persistConfig()
             reevaluate()
         }
     }
     var autoAwakeOnlyOnAC: Bool {
         didSet {
+            if !autoAwakeOnlyOnAC {
+                clearUnplugGrace()
+            }
+            persistConfig()
+            reevaluate()
+        }
+    }
+    var unplugGraceMinutes: Int {
+        didSet {
+            let clamped = max(0, min(30, unplugGraceMinutes))
+            if unplugGraceMinutes != clamped {
+                unplugGraceMinutes = clamped
+                return
+            }
+            if unplugGraceMinutes == 0 {
+                clearUnplugGrace()
+            }
             persistConfig()
             reevaluate()
         }
@@ -135,6 +155,7 @@ final class ClamperlEngine {
     }
 
     private var manualEndDate: Date?
+    private var unplugGraceEndDate: Date?
     private var isManualSession = false
     private var isAutoAwakePaused = false
     private var countdownTimer: Timer?
@@ -155,6 +176,7 @@ final class ClamperlEngine {
         if dry {
             watchApprovedApps = true
             autoAwakeOnlyOnAC = false
+            unplugGraceMinutes = 5
             smartDimming = true
             lowBatteryCutoff = 20
             sleepAtLowBattery = true
@@ -170,6 +192,7 @@ final class ClamperlEngine {
         let config = configStore.load()
         watchApprovedApps = config.watchApprovedApps
         autoAwakeOnlyOnAC = config.autoAwakeOnlyOnAC
+        unplugGraceMinutes = max(0, min(30, config.unplugGraceMinutes))
         smartDimming = config.smartDimming
         lowBatteryCutoff = max(10, min(50, config.lowBatteryCutoff))
         sleepAtLowBattery = config.sleepAtLowBattery
@@ -188,6 +211,7 @@ final class ClamperlEngine {
             self?.approvedApps = self?.appWatcher.approvedApps ?? []
             if active.isEmpty {
                 self?.isAutoAwakePaused = false
+                self?.clearUnplugGrace()
             }
             self?.reevaluate()
         }
@@ -211,6 +235,7 @@ final class ClamperlEngine {
             ClamperlConfig(
                 watchApprovedApps: watchApprovedApps,
                 autoAwakeOnlyOnAC: autoAwakeOnlyOnAC,
+                unplugGraceMinutes: unplugGraceMinutes,
                 smartDimming: smartDimming,
                 lowBatteryCutoff: lowBatteryCutoff,
                 sleepAtLowBattery: sleepAtLowBattery,
@@ -260,7 +285,7 @@ final class ClamperlEngine {
     private var canAutoAwakeForApps: Bool {
         watchApprovedApps
             && !activeApprovedApps.isEmpty
-            && (!autoAwakeOnlyOnAC || power.isOnACPower)
+            && (!autoAwakeOnlyOnAC || power.isOnACPower || isInUnplugGrace)
     }
 
     func setMasterSwitch(_ shouldWake: Bool) {
@@ -282,6 +307,8 @@ final class ClamperlEngine {
         selectedDuration = duration
         isManualSession = true
         isAutoAwakePaused = false
+        unplugGraceEndDate = nil
+        isInUnplugGrace = false
         safetyNoticeKind = nil
 
         if duration == .indefinite {
@@ -319,12 +346,14 @@ final class ClamperlEngine {
             isAutoAwakePaused = !activeApprovedApps.isEmpty
         }
         manualEndDate = nil
+        unplugGraceEndDate = nil
         countdownTimer?.invalidate()
         countdownTimer = nil
 
         // Update all observable UI state together BEFORE any I/O so no intermediate frame can flash
         trigger = .inactive
         remainingSeconds = nil
+        isInUnplugGrace = false
         isDimmed = false
         isUsingLidClosedOverride = false
 
@@ -393,6 +422,7 @@ final class ClamperlEngine {
         activeApprovedApps = ApprovedApp.sanitized(active)
         if activeApprovedApps.isEmpty {
             isAutoAwakePaused = false
+            clearUnplugGrace()
         }
         reevaluate()
     }
@@ -410,10 +440,30 @@ final class ClamperlEngine {
         tickCountdown()
     }
 
+    func expireUnplugGraceForTesting() {
+        guard unplugGraceEndDate != nil else { return }
+        unplugGraceEndDate = Date().addingTimeInterval(-1)
+        tickCountdown()
+    }
+
     // MARK: - Core Safety & Power Rules
 
     private func handlePowerTransition(from previous: PowerSnapshot, to next: PowerSnapshot) {
+        let wasApprovedAppsActive: Bool
+        if case .approvedApps = trigger {
+            wasApprovedAppsActive = true
+        } else {
+            wasApprovedAppsActive = false
+        }
+
         power = next
+
+        if next.isOnACPower {
+            clearUnplugGrace()
+        } else if previous.isOnACPower && autoAwakeOnlyOnAC && wasApprovedAppsActive && !isManualSession && unplugGraceMinutes > 0 {
+            startUnplugGrace()
+        }
+
         reevaluate()
     }
 
@@ -518,9 +568,31 @@ final class ClamperlEngine {
         }
     }
 
+    private func startUnplugGrace() {
+        let seconds = unplugGraceMinutes * 60
+        guard seconds > 0 else { return }
+        unplugGraceEndDate = Date().addingTimeInterval(TimeInterval(seconds))
+        isInUnplugGrace = true
+        remainingSeconds = seconds
+        if !isDryRun {
+            startCountdownTimer()
+        }
+    }
+
+    private func clearUnplugGrace() {
+        guard unplugGraceEndDate != nil || isInUnplugGrace else { return }
+        unplugGraceEndDate = nil
+        isInUnplugGrace = false
+        if !isManualSession {
+            countdownTimer?.invalidate()
+            countdownTimer = nil
+            remainingSeconds = nil
+        }
+    }
+
     private func startCountdownTimer() {
         countdownTimer?.invalidate()
-        guard manualEndDate != nil else { return }
+        guard manualEndDate != nil || unplugGraceEndDate != nil else { return }
 
         let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tickCountdown() }
@@ -530,18 +602,30 @@ final class ClamperlEngine {
     }
 
     private func tickCountdown() {
-        guard let end = manualEndDate else { return }
-        let rawLeft = end.timeIntervalSinceNow.rounded(.up)
-        if !rawLeft.isFinite || rawLeft <= 0 {
-            isManualSession = false
-            manualEndDate = nil
-            remainingSeconds = nil
-            countdownTimer?.invalidate()
-            countdownTimer = nil
-            reevaluate()
-        } else {
-            let clamped = min(rawLeft, Double(Self.maxManualDurationSeconds))
-            remainingSeconds = Int(clamped)
+        if let end = manualEndDate {
+            let rawLeft = end.timeIntervalSinceNow.rounded(.up)
+            if !rawLeft.isFinite || rawLeft <= 0 {
+                isManualSession = false
+                manualEndDate = nil
+                remainingSeconds = nil
+                countdownTimer?.invalidate()
+                countdownTimer = nil
+                reevaluate()
+            } else {
+                let clamped = min(rawLeft, Double(Self.maxManualDurationSeconds))
+                remainingSeconds = Int(clamped)
+            }
+            return
+        }
+
+        if let graceEnd = unplugGraceEndDate {
+            let rawLeft = graceEnd.timeIntervalSinceNow.rounded(.up)
+            if !rawLeft.isFinite || rawLeft <= 0 {
+                clearUnplugGrace()
+                reevaluate()
+            } else {
+                remainingSeconds = Int(rawLeft)
+            }
         }
     }
 

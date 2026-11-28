@@ -86,6 +86,7 @@ struct ClamperlTests {
     @Test func autoAwakeOnlyOnACRespectsPowerSource() {
         let engine = ClamperlEngine(dryRun: true)
         engine.autoAwakeOnlyOnAC = true
+        engine.unplugGraceMinutes = 0
         let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
 
         // On battery -> does not auto-awake
@@ -98,9 +99,88 @@ struct ClamperlTests {
         #expect(engine.isAwake)
         #expect(engine.trigger == .approvedApps(["Agent"]))
 
-        // Unplugged -> sleeps normally again
+        // Unplugged with grace off -> sleeps normally immediately
         engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
         #expect(!engine.isAwake)
+        #expect(!engine.isInUnplugGrace)
+    }
+
+    @Test func unplugGraceKeepsSessionAwakeAcrossLidOpenAndExpiresCleanly() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.autoAwakeOnlyOnAC = true
+        engine.unplugGraceMinutes = 5
+        engine.smartDimming = true
+        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
+
+        // Plugged in with lid closed -> awake & dimmed
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 85, isOnACPower: true, isClamshellClosed: true))
+        engine.applyActiveApprovedApps([app])
+        #expect(engine.isAwake)
+        #expect(!engine.isInUnplugGrace)
+        #expect(engine.isDimmed)
+
+        // Unplugged with lid still closed -> enters grace, stays awake & dimmed
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 85, isOnACPower: false, isClamshellClosed: true))
+        #expect(engine.isAwake)
+        #expect(engine.isInUnplugGrace)
+        #expect(engine.trigger == .approvedApps(["Agent"]))
+        #expect(engine.remainingSeconds == 300)
+        #expect(engine.menuBarTimerText == "5m")
+        #expect(engine.isUsingLidClosedOverride)
+        #expect(engine.isDimmed)
+
+        // Lid opened a few seconds/minutes later -> restores brightness without ending session
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 84, isOnACPower: false, isClamshellClosed: false))
+        #expect(engine.isAwake)
+        #expect(engine.isInUnplugGrace)
+        #expect(!engine.isDimmed)
+
+        // Grace expires -> ends session cleanly without pausing future AC auto-awake
+        engine.expireUnplugGraceForTesting()
+        #expect(!engine.isAwake)
+        #expect(!engine.isInUnplugGrace)
+        #expect(engine.remainingSeconds == nil)
+
+        // Plugging back in later resumes auto-awake automatically
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true, isClamshellClosed: false))
+        #expect(engine.isAwake)
+        #expect(!engine.isInUnplugGrace)
+    }
+
+    @Test func unplugGraceCancelsOnReplugAppQuitAndLowBattery() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.autoAwakeOnlyOnAC = true
+        engine.unplugGraceMinutes = 5
+        engine.lowBatteryCutoff = 20
+        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
+
+        // Start on AC, then unplug -> enters grace
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true, isClamshellClosed: true))
+        engine.applyActiveApprovedApps([app])
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: true))
+        #expect(engine.isInUnplugGrace)
+
+        // Replugging clears grace and keeps session unbroken
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true, isClamshellClosed: true))
+        #expect(engine.isAwake)
+        #expect(!engine.isInUnplugGrace)
+        #expect(engine.remainingSeconds == nil)
+
+        // Unplug again, then quit the approved app -> ends immediately
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: true))
+        #expect(engine.isInUnplugGrace)
+        engine.applyActiveApprovedApps([])
+        #expect(!engine.isAwake)
+        #expect(!engine.isInUnplugGrace)
+
+        // Unplug at or below battery cutoff -> safety cutoff wins immediately
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 20, isOnACPower: true, isClamshellClosed: true))
+        engine.applyActiveApprovedApps([app])
+        #expect(engine.isAwake)
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 20, isOnACPower: false, isClamshellClosed: true))
+        #expect(!engine.isAwake)
+        #expect(!engine.isInUnplugGrace)
+        #expect(engine.safetyNoticeKind == .lowBattery(20))
     }
 
     @Test func brightnessDimsOnlyWhenLidClosed() {
@@ -224,6 +304,34 @@ struct ClamperlTests {
 
         let reloaded = ConfigStore(fileURL: configURL).load()
         #expect(reloaded == custom)
+    }
+
+    @Test func configStoreDecodesLegacyConfigWithoutUnplugGrace() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("clamperl-legacy-config-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let configURL = dir.appendingPathComponent("config.json")
+        let legacyJSON = """
+        {
+          "approvedApps": [
+            { "bundleIdentifier": "com.t3tools.t3code", "isEnabled": true, "name": "T3 Code" }
+          ],
+          "autoAwakeOnlyOnAC": true,
+          "lowBatteryCutoff": 25,
+          "sleepAtLowBattery": true,
+          "smartDimming": true,
+          "watchApprovedApps": true
+        }
+        """
+        try legacyJSON.write(to: configURL, atomically: true, encoding: .utf8)
+
+        let loaded = ConfigStore(fileURL: configURL).load()
+        #expect(loaded.autoAwakeOnlyOnAC == true)
+        #expect(loaded.lowBatteryCutoff == 25)
+        #expect(loaded.unplugGraceMinutes == 5)
+        #expect(loaded.approvedApps.count == 1)
     }
 
     @Test func approvedAppsListAllowsEmptyPersistence() {

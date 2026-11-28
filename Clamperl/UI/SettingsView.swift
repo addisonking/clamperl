@@ -126,8 +126,22 @@ struct SettingsView: View {
                 Toggle("Auto-awake while approved apps run", isOn: $engine.watchApprovedApps)
                 Toggle("Only when plugged in", isOn: $engine.autoAwakeOnlyOnAC)
                     .disabled(!engine.watchApprovedApps)
+                if engine.autoAwakeOnlyOnAC {
+                    Picker("Grace period after unplugging", selection: $engine.unplugGraceMinutes) {
+                        Text("Off").tag(0)
+                        Text("1 min").tag(1)
+                        Text("2 min").tag(2)
+                        Text("5 min").tag(5)
+                        Text("10 min").tag(10)
+                    }
+                    .disabled(!engine.watchApprovedApps)
+                }
             } footer: {
-                Text("Automatically keeps your Mac awake whenever any enabled app below is open.")
+                Text(
+                    engine.autoAwakeOnlyOnAC && engine.unplugGraceMinutes > 0
+                        ? "Automatically keeps your Mac awake whenever any enabled app below is open. Stays awake for \(engine.unplugGraceMinutes) min after unplugging so you can move your Mac and open the lid without ending the session."
+                        : "Automatically keeps your Mac awake whenever any enabled app below is open."
+                )
             }
 
             Section {

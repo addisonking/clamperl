@@ -179,7 +179,7 @@ struct MenuBarPopoverView: View {
         case .approvedApps(let names):
             HStack(spacing: 7) {
                 Circle()
-                    .fill(.green)
+                    .fill(engine.isInUnplugGrace ? .orange : .green)
                     .frame(width: 7, height: 7)
                 Text("Auto")
                     .font(.system(size: 12.5, weight: .medium))
@@ -200,7 +200,14 @@ struct MenuBarPopoverView: View {
                         .background(Capsule().fill(Color.primary.opacity(0.08)))
                         .fixedSize()
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
+                if engine.isInUnplugGrace, let countdown = engine.formattedCountdown {
+                    Text(countdown)
+                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .contentTransition(.numericText())
+                }
             }
             .help(names.joined(separator: ", "))
         }
