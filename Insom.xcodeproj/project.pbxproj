@@ -1,0 +1,515 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		2B97F7C52370CDAEAB20F27F /* BrightnessController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E957E7F6BB53B0E3146DE22F /* BrightnessController.swift */; };
+		2DEEAE522A2A76C5DF44E0E3 /* InsomTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D2860AC5E34F0CA39EDCFEF /* InsomTests.swift */; };
+		395A54675478988416ADE7AD /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7204B9DAEE8EDA5E5E0FCAE /* SettingsView.swift */; };
+		4E142577BF278D5F4897B154 /* SleepController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 173745B06C1D8D734A122E26 /* SleepController.swift */; };
+		62FEE208749795180A7BD266 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6B568A901E988F10BC51DCC1 /* SwiftUI.framework */; };
+		708CB39B3C877ADEFABFB8F9 /* InsomApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88195D64E4B0FFB3E31364FF /* InsomApp.swift */; };
+		7F2A05A24F17EE49D5091D69 /* SnapshotRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68515C19CB737CE41C29CB79 /* SnapshotRenderer.swift */; };
+		8932EE063F7E67AC9E071F18 /* InsomEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B2230635EDEF07EBC80C8DE /* InsomEngine.swift */; };
+		97CA24F699815F4C5C789520 /* ServiceManagement.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2E88311F080D75149623F5ED /* ServiceManagement.framework */; };
+		AE3EB45B0513F786290BB0A3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 26377F8B509F46D91FF5B54F /* Assets.xcassets */; };
+		BE783754805881A87A5F4085 /* AppWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AE84DAC52FDA4F8F4B862B8 /* AppWatcher.swift */; };
+		C5CC95BDA83E10CA978B3DF2 /* PowerMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 033A4872787145F8845171DB /* PowerMonitor.swift */; };
+		C5FAE53183F5FD9D80130978 /* IOKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6BC926E65583D0295C67CDAB /* IOKit.framework */; };
+		D645C26AD31D5A3A96004371 /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14DDC23F3D68C0FE7B8358D7 /* UpdateChecker.swift */; };
+		EB5051ECB406DD4744634670 /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1242B0119F75461EB23678F9 /* AppKit.framework */; };
+		FB6BD2807C1C69DEB44523F0 /* MenuBarPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D80B0648416F075D6529977 /* MenuBarPopoverView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		5053B225222686F6F46FB3C0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C3AB315232016DA5ACDC5C01 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 09E49914EE27350F7B07584E;
+			remoteInfo = Insom;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		033A4872787145F8845171DB /* PowerMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowerMonitor.swift; sourceTree = "<group>"; };
+		05FF572139EE75825C0C35D4 /* Insom.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Insom.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1242B0119F75461EB23678F9 /* AppKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppKit.framework; path = System/Library/Frameworks/AppKit.framework; sourceTree = SDKROOT; };
+		14DDC23F3D68C0FE7B8358D7 /* UpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateChecker.swift; sourceTree = "<group>"; };
+		173745B06C1D8D734A122E26 /* SleepController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepController.swift; sourceTree = "<group>"; };
+		18FCDBEE292AC7F9056BF14A /* InsomTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = InsomTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		26377F8B509F46D91FF5B54F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		2E88311F080D75149623F5ED /* ServiceManagement.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ServiceManagement.framework; path = System/Library/Frameworks/ServiceManagement.framework; sourceTree = SDKROOT; };
+		3D80B0648416F075D6529977 /* MenuBarPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPopoverView.swift; sourceTree = "<group>"; };
+		5E6A63FA4EDE0CAA3FDEA87B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		68515C19CB737CE41C29CB79 /* SnapshotRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotRenderer.swift; sourceTree = "<group>"; };
+		6AE84DAC52FDA4F8F4B862B8 /* AppWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppWatcher.swift; sourceTree = "<group>"; };
+		6B568A901E988F10BC51DCC1 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+		6BC926E65583D0295C67CDAB /* IOKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOKit.framework; path = System/Library/Frameworks/IOKit.framework; sourceTree = SDKROOT; };
+		7B2230635EDEF07EBC80C8DE /* InsomEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsomEngine.swift; sourceTree = "<group>"; };
+		88195D64E4B0FFB3E31364FF /* InsomApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsomApp.swift; sourceTree = "<group>"; };
+		8D2860AC5E34F0CA39EDCFEF /* InsomTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsomTests.swift; sourceTree = "<group>"; };
+		E957E7F6BB53B0E3146DE22F /* BrightnessController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrightnessController.swift; sourceTree = "<group>"; };
+		F7204B9DAEE8EDA5E5E0FCAE /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A359E478B0E983ADFB092EDE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C5FAE53183F5FD9D80130978 /* IOKit.framework in Frameworks */,
+				97CA24F699815F4C5C789520 /* ServiceManagement.framework in Frameworks */,
+				EB5051ECB406DD4744634670 /* AppKit.framework in Frameworks */,
+				62FEE208749795180A7BD266 /* SwiftUI.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0426B39491751DBD1C3BE4EC /* InsomTests */ = {
+			isa = PBXGroup;
+			children = (
+				8D2860AC5E34F0CA39EDCFEF /* InsomTests.swift */,
+			);
+			path = InsomTests;
+			sourceTree = "<group>";
+		};
+		143318119B2825E774AFE8A2 /* UI */ = {
+			isa = PBXGroup;
+			children = (
+				3D80B0648416F075D6529977 /* MenuBarPopoverView.swift */,
+				F7204B9DAEE8EDA5E5E0FCAE /* SettingsView.swift */,
+				68515C19CB737CE41C29CB79 /* SnapshotRenderer.swift */,
+			);
+			path = UI;
+			sourceTree = "<group>";
+		};
+		3289A7098C117D09A29C3EE4 /* Insom */ = {
+			isa = PBXGroup;
+			children = (
+				26377F8B509F46D91FF5B54F /* Assets.xcassets */,
+				5472C88ED60BE5C1B4E35527 /* App */,
+				A47A039E5359CA9825778BA2 /* Core */,
+				143318119B2825E774AFE8A2 /* UI */,
+			);
+			path = Insom;
+			sourceTree = "<group>";
+		};
+		5472C88ED60BE5C1B4E35527 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				5E6A63FA4EDE0CAA3FDEA87B /* Info.plist */,
+				88195D64E4B0FFB3E31364FF /* InsomApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		83C48A0804C30041331F4B59 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				05FF572139EE75825C0C35D4 /* Insom.app */,
+				18FCDBEE292AC7F9056BF14A /* InsomTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A47A039E5359CA9825778BA2 /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				6AE84DAC52FDA4F8F4B862B8 /* AppWatcher.swift */,
+				E957E7F6BB53B0E3146DE22F /* BrightnessController.swift */,
+				7B2230635EDEF07EBC80C8DE /* InsomEngine.swift */,
+				033A4872787145F8845171DB /* PowerMonitor.swift */,
+				173745B06C1D8D734A122E26 /* SleepController.swift */,
+				14DDC23F3D68C0FE7B8358D7 /* UpdateChecker.swift */,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		AA3C9D1C6CADCDCD085866AF = {
+			isa = PBXGroup;
+			children = (
+				3289A7098C117D09A29C3EE4 /* Insom */,
+				0426B39491751DBD1C3BE4EC /* InsomTests */,
+				D31BEA696C71371EE7A688E9 /* Frameworks */,
+				83C48A0804C30041331F4B59 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		D31BEA696C71371EE7A688E9 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				1242B0119F75461EB23678F9 /* AppKit.framework */,
+				6BC926E65583D0295C67CDAB /* IOKit.framework */,
+				2E88311F080D75149623F5ED /* ServiceManagement.framework */,
+				6B568A901E988F10BC51DCC1 /* SwiftUI.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		09E49914EE27350F7B07584E /* Insom */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 80A19A3C7E225186373736A9 /* Build configuration list for PBXNativeTarget "Insom" */;
+			buildPhases = (
+				9864BB161B257B2FF5B9FA63 /* Sources */,
+				5AF46AEA81E905743E663A98 /* Resources */,
+				A359E478B0E983ADFB092EDE /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Insom;
+			packageProductDependencies = (
+			);
+			productName = Insom;
+			productReference = 05FF572139EE75825C0C35D4 /* Insom.app */;
+			productType = "com.apple.product-type.application";
+		};
+		77B100ACCB595C9C8C87F2A4 /* InsomTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 93770E9E7BC73059C6FD339C /* Build configuration list for PBXNativeTarget "InsomTests" */;
+			buildPhases = (
+				DAC48EFD5A5E4D94084AB8BF /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0783F0182300FF86F73578BE /* PBXTargetDependency */,
+			);
+			name = InsomTests;
+			packageProductDependencies = (
+			);
+			productName = InsomTests;
+			productReference = 18FCDBEE292AC7F9056BF14A /* InsomTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		C3AB315232016DA5ACDC5C01 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					09E49914EE27350F7B07584E = {
+						ProvisioningStyle = Automatic;
+					};
+					77B100ACCB595C9C8C87F2A4 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 6C37894D185DC8E866CA3334 /* Build configuration list for PBXProject "Insom" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = AA3C9D1C6CADCDCD085866AF;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 83C48A0804C30041331F4B59 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				09E49914EE27350F7B07584E /* Insom */,
+				77B100ACCB595C9C8C87F2A4 /* InsomTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		5AF46AEA81E905743E663A98 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AE3EB45B0513F786290BB0A3 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		9864BB161B257B2FF5B9FA63 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BE783754805881A87A5F4085 /* AppWatcher.swift in Sources */,
+				2B97F7C52370CDAEAB20F27F /* BrightnessController.swift in Sources */,
+				708CB39B3C877ADEFABFB8F9 /* InsomApp.swift in Sources */,
+				8932EE063F7E67AC9E071F18 /* InsomEngine.swift in Sources */,
+				FB6BD2807C1C69DEB44523F0 /* MenuBarPopoverView.swift in Sources */,
+				C5CC95BDA83E10CA978B3DF2 /* PowerMonitor.swift in Sources */,
+				395A54675478988416ADE7AD /* SettingsView.swift in Sources */,
+				4E142577BF278D5F4897B154 /* SleepController.swift in Sources */,
+				7F2A05A24F17EE49D5091D69 /* SnapshotRenderer.swift in Sources */,
+				D645C26AD31D5A3A96004371 /* UpdateChecker.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DAC48EFD5A5E4D94084AB8BF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2DEEAE522A2A76C5DF44E0E3 /* InsomTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		0783F0182300FF86F73578BE /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 09E49914EE27350F7B07584E /* Insom */;
+			targetProxy = 5053B225222686F6F46FB3C0 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0CB5C38EA50CD826E3FBA0DC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				INFOPLIST_FILE = Insom/App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.addisonking.insom;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		1D37EC326B98A0E3869C9E9B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				INFOPLIST_FILE = Insom/App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.addisonking.insom;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		44ABBC83C11DDE631ADF2E81 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = Insom;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		7468B74B075D53ABD5AEEEBC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.addisonking.insom.tests;
+				PRODUCT_NAME = InsomTests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Insom.app/Contents/MacOS/Insom";
+			};
+			name = Debug;
+		};
+		BF9EB903A268F276214BFE03 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.addisonking.insom.tests;
+				PRODUCT_NAME = InsomTests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Insom.app/Contents/MacOS/Insom";
+			};
+			name = Release;
+		};
+		D1454F2CA7363318CB6D4245 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = Insom;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		6C37894D185DC8E866CA3334 /* Build configuration list for PBXProject "Insom" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				44ABBC83C11DDE631ADF2E81 /* Debug */,
+				D1454F2CA7363318CB6D4245 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		80A19A3C7E225186373736A9 /* Build configuration list for PBXNativeTarget "Insom" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1D37EC326B98A0E3869C9E9B /* Debug */,
+				0CB5C38EA50CD826E3FBA0DC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		93770E9E7BC73059C6FD339C /* Build configuration list for PBXNativeTarget "InsomTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7468B74B075D53ABD5AEEEBC /* Debug */,
+				BF9EB903A268F276214BFE03 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = C3AB315232016DA5ACDC5C01 /* Project object */;
+}

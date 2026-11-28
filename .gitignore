@@ -1,0 +1,12 @@
+.DS_Store
+build/
+DerivedData/
+*.xcarchive
+*.dmg
+*.zip
+*.xcuserdata
+xcuserdata/
+*.xcscmblueprint
+.build/
+*.profraw
+dist/

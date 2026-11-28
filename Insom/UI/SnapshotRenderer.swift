@@ -1,0 +1,231 @@
+import AppKit
+import SwiftUI
+
+private final class NonActivatingSnapshotWindow: NSWindow {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Captures genuine WindowServer-composited macOS 27 Liquid Glass stills and demo frames
+/// using a non-activating background window (`orderBack`) so desktop focus is never stolen.
+@MainActor
+enum SnapshotRenderer {
+    static func renderAll(to directoryPath: String) {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+
+        let outDir = URL(fileURLWithPath: directoryPath, isDirectory: true)
+        try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let idleEngine = InsomEngine(dryRun: true)
+        let timerEngine = InsomEngine(dryRun: true)
+        timerEngine.startManualSession(duration: .hour1)
+        timerEngine.extendTimer(bySeconds: 1800)
+
+        let autoEngine = InsomEngine(dryRun: true)
+        autoEngine.applyActiveApprovedApps([
+            ApprovedApp(bundleIdentifier: "com.t3tools.t3code", name: "T3 Code", isEnabled: true),
+            ApprovedApp(bundleIdentifier: "com.mitchellh.ghostty", name: "Ghostty", isEnabled: true),
+        ])
+
+        renderPopover(
+            view: MenuBarPopoverView(engine: idleEngine),
+            appearance: .darkAqua,
+            to: outDir.appendingPathComponent("popover-idle-dark.png")
+        )
+        renderPopover(
+            view: MenuBarPopoverView(engine: timerEngine),
+            appearance: .darkAqua,
+            to: outDir.appendingPathComponent("popover-timer-dark.png")
+        )
+        renderPopover(
+            view: MenuBarPopoverView(engine: autoEngine),
+            appearance: .darkAqua,
+            to: outDir.appendingPathComponent("popover-auto-dark.png")
+        )
+        renderPopover(
+            view: MenuBarPopoverView(engine: idleEngine),
+            appearance: .aqua,
+            to: outDir.appendingPathComponent("popover-idle-light.png")
+        )
+
+        let settingsEngine = InsomEngine(dryRun: true)
+        renderWindow(
+            view: SettingsView(engine: settingsEngine),
+            appearance: .darkAqua,
+            to: outDir.appendingPathComponent("settings-power-dark.png")
+        )
+    }
+
+    /// Drives the live MenuBarPopoverView through every state transition and dumps numbered PNG frames
+    /// for ffmpeg encoding into a smooth demo video — completely offscreen/background.
+    static func recordDemoFrames(to directoryPath: String) {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+
+        let outDir = URL(fileURLWithPath: directoryPath, isDirectory: true)
+        try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let engine = InsomEngine(dryRun: true)
+        let view = popoverCanvas(view: MenuBarPopoverView(engine: engine), isDark: true)
+
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: .darkAqua)
+        let size = host.fittingSize
+        host.frame = NSRect(origin: .zero, size: size)
+
+        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let origin = NSPoint(x: screenFrame.minX + 40, y: screenFrame.minY + 40)
+
+        let window = NonActivatingSnapshotWindow(
+            contentRect: NSRect(origin: origin, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.ignoresMouseEvents = true
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        window.orderBack(nil)
+        window.displayIfNeeded()
+
+        var frameIndex = 0
+        func capture(_ count: Int, stepInterval: TimeInterval = 0.04) {
+            for _ in 0..<count {
+                RunLoop.main.run(until: Date().addingTimeInterval(stepInterval))
+                let file = outDir.appendingPathComponent(String(format: "frame_%04d.png", frameIndex))
+                captureWindow(window, to: file)
+                frameIndex += 1
+            }
+        }
+
+        // 1. Idle (show 30m / 1h / 2h / 4h)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        capture(18)
+
+        // 2. Start 1h timer
+        engine.startManualSession(duration: .hour1)
+        capture(18)
+
+        // 3. Extend +30m (shows rolling numericText transition -> 1h 30m)
+        engine.extendTimer(bySeconds: 1800)
+        capture(20)
+
+        // 4. Turn off -> back to idle
+        engine.stopAll()
+        capture(14)
+
+        // 5. Flip switch ON -> Awake indefinitely
+        engine.startManualSession(duration: .indefinite)
+        capture(18)
+
+        // 6. Stop, then Approved Apps auto-awake triggers (T3 Code, Ghostty)
+        engine.stopAll()
+        capture(10)
+        engine.applyActiveApprovedApps([
+            ApprovedApp(bundleIdentifier: "com.t3tools.t3code", name: "T3 Code", isEnabled: true),
+            ApprovedApp(bundleIdentifier: "com.mitchellh.ghostty", name: "Ghostty", isEnabled: true),
+        ])
+        capture(20)
+
+        // 7. Battery hits cutoff -> safety notice appears cleanly
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 18, isOnACPower: false))
+        capture(20)
+
+        // 8. Plugged back in -> warning clears automatically
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 18, isOnACPower: true))
+        engine.applyActiveApprovedApps([])
+        capture(16)
+
+        window.orderOut(nil)
+    }
+
+    private static func popoverCanvas<V: View>(view: V, isDark: Bool) -> some View {
+        ZStack {
+            LinearGradient(
+                colors: isDark
+                    ? [
+                        Color(red: 0.08, green: 0.11, blue: 0.18),
+                        Color(red: 0.13, green: 0.16, blue: 0.25),
+                        Color(red: 0.06, green: 0.08, blue: 0.13),
+                    ]
+                    : [
+                        Color(red: 0.78, green: 0.86, blue: 0.96),
+                        Color(red: 0.87, green: 0.90, blue: 0.96),
+                        Color(red: 0.73, green: 0.82, blue: 0.94),
+                    ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            view
+                .glassEffect(.regular, in: .rect(cornerRadius: 16))
+                .shadow(color: .black.opacity(isDark ? 0.42 : 0.14), radius: 18, y: 8)
+                .padding(24)
+        }
+        .environment(\.colorScheme, isDark ? .dark : .light)
+    }
+
+    private static func renderPopover<V: View>(
+        view: V,
+        appearance name: NSAppearance.Name,
+        to url: URL
+    ) {
+        let isDark = name == .darkAqua
+        let framed = popoverCanvas(view: view, isDark: isDark)
+        captureView(framed, appearance: name, styleMask: [.borderless], to: url)
+    }
+
+    private static func renderWindow<V: View>(
+        view: V,
+        appearance name: NSAppearance.Name,
+        to url: URL
+    ) {
+        let isDark = name == .darkAqua
+        let wrapped = view
+            .environment(\.colorScheme, isDark ? .dark : .light)
+        captureView(wrapped, appearance: name, styleMask: [.titled, .closable], to: url)
+    }
+
+    private static func captureView<V: View>(
+        _ rootView: V,
+        appearance name: NSAppearance.Name,
+        styleMask: NSWindow.StyleMask,
+        to url: URL
+    ) {
+        let host = NSHostingView(rootView: rootView)
+        host.appearance = NSAppearance(named: name)
+        let size = host.fittingSize
+        host.frame = NSRect(origin: .zero, size: size)
+
+        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let origin = NSPoint(x: screenFrame.minX + 40, y: screenFrame.minY + 40)
+
+        let window = NonActivatingSnapshotWindow(
+            contentRect: NSRect(origin: origin, size: size),
+            styleMask: styleMask,
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "Insom Settings"
+        window.isOpaque = styleMask != [.borderless]
+        window.backgroundColor = styleMask == [.borderless] ? .clear : .windowBackgroundColor
+        window.ignoresMouseEvents = true
+        window.appearance = NSAppearance(named: name)
+        window.contentView = host
+        window.orderBack(nil)
+        window.displayIfNeeded()
+
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        captureWindow(window, to: url)
+        window.orderOut(nil)
+    }
+
+    private static func captureWindow(_ window: NSWindow, to url: URL) {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        proc.arguments = ["-l", "\(window.windowNumber)", "-x", "-o", url.path]
+        try? proc.run()
+        proc.waitUntilExit()
+    }
+}
