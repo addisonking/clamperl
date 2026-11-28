@@ -6,6 +6,37 @@ struct ApprovedApp: Identifiable, Codable, Equatable, Sendable {
     let bundleIdentifier: String
     var name: String
     var isEnabled: Bool
+
+    init(bundleIdentifier: String, name: String, isEnabled: Bool = true) {
+        self.bundleIdentifier = bundleIdentifier
+        self.name = name
+        self.isEnabled = isEnabled
+    }
+
+    static let maxApprovedApps = 500
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bundleIdentifier = (try? c.decodeIfPresent(String.self, forKey: .bundleIdentifier)) ?? ""
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? bundleIdentifier
+        isEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .isEnabled)) ?? true
+    }
+
+    static func sanitized(_ apps: [ApprovedApp]) -> [ApprovedApp] {
+        var seen = Set<String>()
+        var result: [ApprovedApp] = []
+        result.reserveCapacity(min(apps.count, maxApprovedApps))
+
+        for app in apps {
+            guard result.count < maxApprovedApps else { break }
+            let bid = app.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !bid.isEmpty, seen.insert(bid).inserted else { continue }
+            let trimmedName = app.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let safeName = trimmedName.isEmpty ? bid : trimmedName
+            result.append(ApprovedApp(bundleIdentifier: bid, name: safeName, isEnabled: app.isEnabled))
+        }
+        return result
+    }
 }
 
 @MainActor
@@ -16,17 +47,23 @@ final class AppWatcher {
     var onApprovedAppsChanged: (([ApprovedApp]) -> Void)?
 
     private var observers: [NSObjectProtocol] = []
+    private var iconCache: [String: NSImage] = [:]
+    private var missingIcons = Set<String>()
+    private var cachedRunningAddableApps: [ApprovedApp]?
+    private var reconcileTimer: Timer?
 
     init(initialApps: [ApprovedApp] = []) {
-        approvedApps = initialApps
+        approvedApps = ApprovedApp.sanitized(initialApps)
     }
 
     func setApprovedApps(_ apps: [ApprovedApp]) {
-        approvedApps = apps
+        approvedApps = ApprovedApp.sanitized(apps)
+        cachedRunningAddableApps = nil
         refreshRunning()
     }
 
     func start() {
+        stop()
         refreshRunning()
         let center = NSWorkspace.shared.notificationCenter
 
@@ -48,9 +85,18 @@ final class AppWatcher {
                 Task { @MainActor in self?.refreshRunning() }
             }
         )
+
+        // Coalesced or missed workspace notifications shouldn't leave a dead app marked running forever
+        let timer = Timer(timeInterval: 30.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshRunning() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        reconcileTimer = timer
     }
 
     func stop() {
+        reconcileTimer?.invalidate()
+        reconcileTimer = nil
         let center = NSWorkspace.shared.notificationCenter
         observers.forEach { center.removeObserver($0) }
         observers.removeAll()
@@ -64,26 +110,42 @@ final class AppWatcher {
     }
 
     func add(bundleIdentifier: String, name: String) {
-        guard !approvedApps.contains(where: { $0.bundleIdentifier == bundleIdentifier }) else { return }
-        approvedApps.insert(ApprovedApp(bundleIdentifier: bundleIdentifier, name: name, isEnabled: true), at: 0)
+        let bid = bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !bid.isEmpty,
+              approvedApps.count < ApprovedApp.maxApprovedApps,
+              !approvedApps.contains(where: { $0.bundleIdentifier == bid }) else {
+            return
+        }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeName = trimmedName.isEmpty ? bid : trimmedName
+        approvedApps.insert(ApprovedApp(bundleIdentifier: bid, name: safeName, isEnabled: true), at: 0)
+        cachedRunningAddableApps = nil
         onApprovedAppsChanged?(approvedApps)
         refreshRunning()
     }
 
     func remove(bundleIdentifier: String) {
         approvedApps.removeAll { $0.bundleIdentifier == bundleIdentifier }
+        iconCache.removeValue(forKey: bundleIdentifier)
+        missingIcons.remove(bundleIdentifier)
+        cachedRunningAddableApps = nil
         onApprovedAppsChanged?(approvedApps)
         refreshRunning()
     }
 
     func runningAddableApps() -> [ApprovedApp] {
+        if let cached = cachedRunningAddableApps {
+            return cached
+        }
+
         let existing = Set(approvedApps.map(\.bundleIdentifier))
         let selfID = Bundle.main.bundleIdentifier
         var seen = Set<String>()
         var results: [ApprovedApp] = []
 
         for app in NSWorkspace.shared.runningApplications {
-            guard app.activationPolicy == .regular,
+            guard !app.isTerminated,
+                  app.activationPolicy == .regular,
                   let bid = app.bundleIdentifier,
                   bid != selfID,
                   !existing.contains(bid),
@@ -93,24 +155,37 @@ final class AppWatcher {
             let name = app.localizedName ?? bid
             results.append(ApprovedApp(bundleIdentifier: bid, name: name, isEnabled: true))
         }
-        return results.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let sorted = results.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        cachedRunningAddableApps = sorted
+        return sorted
     }
 
     func icon(for bundleIdentifier: String) -> NSImage? {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
+        if let cached = iconCache[bundleIdentifier] {
+            return cached
+        }
+        if missingIcons.contains(bundleIdentifier) {
             return nil
         }
-        return NSWorkspace.shared.icon(forFile: url.path)
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
+            missingIcons.insert(bundleIdentifier)
+            return nil
+        }
+        let image = NSWorkspace.shared.icon(forFile: url.path)
+        iconCache[bundleIdentifier] = image
+        return image
     }
 
     func refreshRunning() {
-        let running = NSWorkspace.shared.runningApplications
-        let runningIDs = Set(running.compactMap(\.bundleIdentifier))
-        let runningNames = Set(running.compactMap { $0.localizedName?.lowercased() })
+        cachedRunningAddableApps = nil
+        let runningIDs = Set(
+            NSWorkspace.shared.runningApplications
+                .filter { !$0.isTerminated }
+                .compactMap(\.bundleIdentifier)
+        )
 
         let matched = approvedApps.filter { app in
-            guard app.isEnabled else { return false }
-            return runningIDs.contains(app.bundleIdentifier) || runningNames.contains(app.name.lowercased())
+            app.isEnabled && runningIDs.contains(app.bundleIdentifier)
         }
 
         if matched != activeApprovedApps {

@@ -20,6 +20,10 @@ final class BrightnessController {
     private var savedKeyboardBrightness: Float?
     private(set) var isDimmed = false
 
+    var hasPendingRestore: Bool {
+        savedDisplayBrightness != nil || savedKeyboardBrightness != nil
+    }
+
     init() {
         if let handle = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY) {
             if let getSym = dlsym(handle, "DisplayServicesGetBrightness") {
@@ -32,40 +36,51 @@ final class BrightnessController {
 
         if dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY) != nil,
            let cls = NSClassFromString("KeyboardBrightnessClient") as? NSObject.Type {
-            keyboardClient = cls.init()
+            let candidate = cls.init()
+            if candidate.responds(to: #selector(KeyboardBrightnessClientProtocol.brightnessForKeyboard(_:))),
+               candidate.responds(to: #selector(KeyboardBrightnessClientProtocol.setBrightness(_:forKeyboard:))) {
+                keyboardClient = candidate
+            }
         }
     }
 
     func dimForPowerSaving(displayTarget: Float = 0.0, keyboardTarget: Float = 0.0) {
         guard !isDimmed else { return }
 
+        var dimmedAny = false
+
         if let displayID = builtinDisplayID(),
            let current = currentDisplayBrightness(displayID: displayID) {
             savedDisplayBrightness = current
-            _ = setDisplayBrightnessFn?(displayID, min(max(displayTarget, 0), 1))
+            if setDisplayBrightnessFn?(displayID, min(max(displayTarget, 0), 1)) == 0 {
+                dimmedAny = true
+            }
         }
 
         if let currentKb = currentKeyboardBrightness() {
             savedKeyboardBrightness = currentKb
             setKeyboardBrightness(min(max(keyboardTarget, 0), 1))
+            dimmedAny = true
         }
 
-        isDimmed = true
+        isDimmed = dimmedAny
     }
 
     func restore() {
-        guard isDimmed else { return }
+        guard isDimmed || hasPendingRestore else { return }
 
-        if let saved = savedDisplayBrightness, let displayID = builtinDisplayID() {
-            _ = setDisplayBrightnessFn?(displayID, saved)
+        if let saved = savedDisplayBrightness,
+           let displayID = builtinDisplayID(),
+           setDisplayBrightnessFn?(displayID, saved) == 0 {
+            savedDisplayBrightness = nil
         }
+
         if let savedKb = savedKeyboardBrightness {
             setKeyboardBrightness(savedKb)
+            savedKeyboardBrightness = nil
         }
 
-        savedDisplayBrightness = nil
-        savedKeyboardBrightness = nil
-        isDimmed = false
+        isDimmed = hasPendingRestore
     }
 
     private func builtinDisplayID() -> CGDirectDisplayID? {

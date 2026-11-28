@@ -296,7 +296,7 @@ struct ClamperlTests {
 
         // Verify atomic swap replaces the user's existing local build cleanly (without launching open)
         let script = UpdateChecker.atomicSwapScript(pid: 999_999, stagedApp: stagedApp, targetApp: oldApp)
-            .replacingOccurrences(of: "open \"\(oldApp.path)\"", with: "true")
+            .replacingOccurrences(of: "open '\(oldApp.path)'", with: "true")
         let swap = Process()
         swap.executableURL = URL(fileURLWithPath: "/bin/zsh")
         swap.arguments = ["-c", script]
@@ -307,5 +307,134 @@ struct ClamperlTests {
         let updatedVersion = try String(contentsOf: oldApp.appendingPathComponent("Contents/version.txt"), encoding: .utf8)
         #expect(updatedVersion == "1.1.0")
         #expect(!fm.fileExists(atPath: oldApp.path + ".clamperl-backup"))
+    }
+
+    @Test func timerExtensionCapsAt24HoursAndIgnoresIndefinite() {
+        let engine = ClamperlEngine(dryRun: true)
+
+        // Extending during indefinite must NOT turn it into a finite timer
+        engine.startManualSession(duration: .indefinite)
+        #expect(!engine.canExtendTimer)
+        engine.extendTimer(bySeconds: 1800)
+        #expect(engine.remainingSeconds == nil)
+        #expect(engine.trigger == .manual(.indefinite))
+
+        // Spamming +30m or huge values caps cleanly at 24h without overflow
+        engine.startManualSession(duration: .hour4)
+        for _ in 0..<100 {
+            engine.extendTimer(bySeconds: 1800)
+        }
+        #expect(engine.remainingSeconds == ClamperlEngine.maxManualDurationSeconds)
+        #expect(!engine.canExtendTimer)
+        #expect(engine.menuBarTimerText == "24h")
+        #expect(engine.formattedCountdown == "24h 00m")
+
+        engine.extendTimer(bySeconds: Int.max)
+        #expect(engine.remainingSeconds == ClamperlEngine.maxManualDurationSeconds)
+    }
+
+    @Test func menuBarTimerTextAvoids60mBoundaryJump() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.startManualSession(duration: .hour1)
+        #expect(engine.menuBarTimerText == "1h")
+
+        // 59m30s should round up to 1h, not "60m"
+        engine.startManualSession(duration: .min30)
+        engine.extendTimer(bySeconds: 1770) // 59m30s
+        #expect(engine.menuBarTimerText == "1h")
+    }
+
+    @Test func expiredManualTimerHandsOffToActiveApprovedApps() {
+        let engine = ClamperlEngine(dryRun: true)
+        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
+        engine.applyActiveApprovedApps([app])
+        #expect(engine.trigger == .approvedApps(["Agent"]))
+
+        // Start manual timer on top, then let it expire naturally -> auto-awake resumes
+        engine.startManualSession(duration: .min30)
+        #expect(engine.trigger == .manual(.min30))
+        engine.expireTimerForTesting()
+        #expect(engine.isAwake)
+        #expect(engine.trigger == .approvedApps(["Agent"]))
+    }
+
+    @Test func safetyCutoffResumesAutoAwakeAfterRecovery() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.lowBatteryCutoff = 20
+        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 50, isOnACPower: false))
+        engine.applyActiveApprovedApps([app])
+        #expect(engine.isAwake)
+
+        // Low battery stops awake without permanently pausing auto-awake
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 18, isOnACPower: false))
+        #expect(!engine.isAwake)
+        #expect(engine.safetyNoticeKind == .lowBattery(18))
+
+        // Plugging back into AC clears notice and automatically resumes auto-awake
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 18, isOnACPower: true))
+        #expect(engine.safetyNoticeKind == nil)
+        #expect(engine.isAwake)
+        #expect(engine.trigger == .approvedApps(["Agent"]))
+    }
+
+    @Test func configStoreHandlesPartialAndCorruptedJSONWithoutClobbering() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("clamperl-config-edge-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        // Partial JSON with out-of-range cutoff and duplicate/blank approved apps
+        let partialURL = dir.appendingPathComponent("partial.json")
+        let partialJSON = """
+        {
+          "lowBatteryCutoff": 999,
+          "approvedApps": [
+            { "bundleIdentifier": "com.example.a", "name": "App A" },
+            { "bundleIdentifier": "com.example.a", "name": "Duplicate A" },
+            { "bundleIdentifier": "   ", "name": "Blank" },
+            { "bundleIdentifier": "com.example.b", "name": "" }
+          ]
+        }
+        """
+        try partialJSON.write(to: partialURL, atomically: true, encoding: .utf8)
+        let loaded = ConfigStore(fileURL: partialURL).load()
+        #expect(loaded.lowBatteryCutoff == 50)
+        #expect(loaded.watchApprovedApps == true)
+        #expect(loaded.approvedApps.count == 2)
+        #expect(loaded.approvedApps[0].bundleIdentifier == "com.example.a")
+        #expect(loaded.approvedApps[1].name == "com.example.b")
+
+        // Corrupted JSON must NOT be overwritten
+        let corruptURL = dir.appendingPathComponent("corrupt.json")
+        let broken = "{ not valid json"
+        try broken.write(to: corruptURL, atomically: true, encoding: .utf8)
+        let fallback = ConfigStore(fileURL: corruptURL).load()
+        #expect(fallback == ClamperlConfig())
+        let preserved = try String(contentsOf: corruptURL, encoding: .utf8)
+        #expect(preserved == broken)
+    }
+
+    @Test func approvedAppsEnforces500CapAndDeduplicates() {
+        let many = (0..<600).map { i in
+            ApprovedApp(bundleIdentifier: "com.example.app\(i)", name: "App \(i)", isEnabled: true)
+        }
+        let sanitized = ApprovedApp.sanitized(many)
+        #expect(sanitized.count == ApprovedApp.maxApprovedApps)
+
+        let watcher = AppWatcher(initialApps: sanitized)
+        watcher.add(bundleIdentifier: "com.example.overflow", name: "Overflow")
+        #expect(watcher.approvedApps.count == ApprovedApp.maxApprovedApps)
+    }
+
+    @Test func seriousThermalStateTriggersClosedLidProtection() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 90, isOnACPower: true, isClamshellClosed: true, thermalState: .nominal))
+        engine.startManualSession(duration: .hour1)
+        #expect(engine.isAwake)
+
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 90, isOnACPower: true, isClamshellClosed: true, thermalState: .serious))
+        #expect(!engine.isAwake)
+        #expect(engine.safetyNoticeKind == .thermal)
     }
 }

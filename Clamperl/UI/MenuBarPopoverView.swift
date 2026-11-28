@@ -76,6 +76,7 @@ struct MenuBarPopoverView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.orange)
                         .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     Button {
                         engine.dismissSafetyNotice()
@@ -83,6 +84,8 @@ struct MenuBarPopoverView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(.secondary)
+                            .frame(width: 18, height: 18)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -102,7 +105,10 @@ struct MenuBarPopoverView: View {
                 }
 
                 if let release = engine.updateChecker.availableRelease {
-                    MenuActionRow(title: "Update to v\(release.version)") {
+                    MenuActionRow(
+                        title: engine.updateChecker.isUpdating ? "Updating to v\(release.version)…" : "Update to v\(release.version)",
+                        isDisabled: engine.updateChecker.isUpdating
+                    ) {
                         Task { await engine.updateChecker.installAvailableUpdate() }
                     }
                 }
@@ -153,17 +159,22 @@ struct MenuBarPopoverView: View {
             HStack(spacing: 6) {
                 Text(countdown)
                     .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .contentTransition(.numericText())
                     .animation(.spring(response: 0.3, dampingFraction: 0.86), value: countdown)
                 Text("left")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
 
-                Spacer()
+                Spacer(minLength: 4)
 
-                DurationButton(label: "+30m", expands: false) {
+                DurationButton(label: engine.canExtendTimer ? "+30m" : "Max", expands: false, isDisabled: !engine.canExtendTimer) {
                     engine.extendTimer(bySeconds: 1800)
                 }
+                .help(engine.canExtendTimer ? "Add 30 minutes" : "24h limit reached — turn on Keep Awake for indefinite")
             }
         case .approvedApps(let names):
             HStack(spacing: 7) {
@@ -172,12 +183,26 @@ struct MenuBarPopoverView: View {
                     .frame(width: 7, height: 7)
                 Text("Auto")
                     .font(.system(size: 12.5, weight: .medium))
-                Text(names.joined(separator: ", "))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer()
+                    .fixedSize()
+                if let first = names.first {
+                    Text(first)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                if names.count > 1 {
+                    Text("+\(names.count - 1)")
+                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        .fixedSize()
+                }
+                Spacer(minLength: 0)
             }
+            .help(names.joined(separator: ", "))
         }
     }
 }
@@ -185,6 +210,7 @@ struct MenuBarPopoverView: View {
 private struct DurationButton: View {
     let label: String
     var expands: Bool = true
+    var isDisabled: Bool = false
     let action: () -> Void
 
     @State private var isHovered = false
@@ -193,16 +219,20 @@ private struct DurationButton: View {
         Button(action: action) {
             Text(label)
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .lineLimit(1)
+                .fixedSize(horizontal: !expands, vertical: true)
                 .frame(maxWidth: expands ? .infinity : nil)
                 .padding(.horizontal, expands ? 0 : 10)
                 .frame(height: 26)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.primary.opacity(isHovered ? 0.15 : 0.08))
+                        .fill(Color.primary.opacity(!isDisabled && isHovered ? 0.15 : 0.08))
                 )
+                .opacity(isDisabled ? 0.4 : 1.0)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(isDisabled)
         .animation(.easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
     }
@@ -212,6 +242,7 @@ private struct MenuActionRow: View {
     let title: String
     var shortcut: String? = nil
     var isHighlighted: Bool = false
+    var isDisabled: Bool = false
     let action: () -> Void
 
     @State private var isHovered = false
@@ -222,22 +253,27 @@ private struct MenuActionRow: View {
                 Text(title)
                     .font(.system(size: 12.5, weight: isHighlighted ? .medium : .regular))
                     .foregroundStyle(isHighlighted ? Color.accentColor : .primary)
-                Spacer()
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 6)
                 if let shortcut {
                     Text(shortcut)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.tertiary)
+                        .fixedSize()
                 }
             }
             .padding(.horizontal, 8)
             .frame(height: 24)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.08) : .clear)
+                    .fill(!isDisabled && isHovered ? Color.primary.opacity(0.08) : .clear)
             )
+            .opacity(isDisabled ? 0.5 : 1.0)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(isDisabled)
         .animation(.easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
     }

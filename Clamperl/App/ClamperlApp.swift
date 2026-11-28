@@ -2,17 +2,24 @@ import AppKit
 import Darwin
 import SwiftUI
 
+@MainActor
 final class ClamperlAppDelegate: NSObject, NSApplicationDelegate {
-    var onTerminate: (() -> Void)?
+    static var onTerminateHandler: (@MainActor () -> Void)?
     private var signalSources: [DispatchSourceSignal] = []
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        installSignalHandlers()
+    }
 
     func installSignalHandlers() {
         guard signalSources.isEmpty else { return }
         for sig in [SIGINT, SIGTERM] {
             signal(sig, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-            source.setEventHandler { [weak self] in
-                self?.onTerminate?()
+            source.setEventHandler {
+                MainActor.assumeIsolated {
+                    Self.onTerminateHandler?()
+                }
                 exit(0)
             }
             source.resume()
@@ -21,7 +28,7 @@ final class ClamperlAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        onTerminate?()
+        Self.onTerminateHandler?()
     }
 }
 
@@ -37,6 +44,10 @@ struct ClamperlApp: App {
             SnapshotRenderer.renderAll(to: args[idx + 1])
             exit(0)
         }
+        if let idx = args.firstIndex(of: "--snapshot-edge-cases"), idx + 1 < args.count {
+            SnapshotRenderer.renderEdgeCases(to: args[idx + 1])
+            exit(0)
+        }
         if let idx = args.firstIndex(of: "--record-demo"), idx + 1 < args.count {
             SnapshotRenderer.recordDemoFrames(to: args[idx + 1])
             exit(0)
@@ -44,6 +55,9 @@ struct ClamperlApp: App {
 
         let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         let created = ClamperlEngine(demoMode: isTesting)
+        ClamperlAppDelegate.onTerminateHandler = { [created] in
+            created.shutdownCleanup()
+        }
         _engine = State(initialValue: created)
     }
 
@@ -52,9 +66,6 @@ struct ClamperlApp: App {
             MenuBarPopoverView(engine: engine)
                 .onAppear {
                     isPopoverOpen = true
-                    appDelegate.onTerminate = { [engine] in
-                        Task { @MainActor in engine.shutdownCleanup() }
-                    }
                     appDelegate.installSignalHandlers()
                 }
                 .onDisappear {

@@ -57,6 +57,8 @@ enum SafetyNoticeKind: Equatable, Sendable {
 @Observable
 @MainActor
 final class ClamperlEngine {
+    static let maxManualDurationSeconds = 24 * 3600
+
     let powerMonitor = PowerMonitor()
     let sleepController = SleepController()
     let brightnessController = BrightnessController()
@@ -120,10 +122,14 @@ final class ClamperlEngine {
     var launchAtLogin: Bool {
         didSet {
             guard !isDryRun else { return }
-            if launchAtLogin {
-                try? SMAppService.mainApp.register()
-            } else {
-                try? SMAppService.mainApp.unregister()
+            do {
+                if launchAtLogin {
+                    try SMAppService.mainApp.register()
+                } else {
+                    try SMAppService.mainApp.unregister()
+                }
+            } catch {
+                launchAtLogin = SMAppService.mainApp.status == .enabled
             }
         }
     }
@@ -215,6 +221,10 @@ final class ClamperlEngine {
 
     var isAwake: Bool { trigger.isActive }
 
+    var canExtendTimer: Bool {
+        isManualSession && manualEndDate != nil && (remainingSeconds ?? 0) < Self.maxManualDurationSeconds
+    }
+
     var menuBarSymbol: String {
         if safetyNoticeKind != nil { return "exclamationmark.triangle.fill" }
         if isAwake { return "eye.fill" }
@@ -222,20 +232,22 @@ final class ClamperlEngine {
     }
 
     var menuBarTimerText: String? {
-        guard isAwake, let secs = remainingSeconds else { return nil }
-        if secs >= 3600 {
-            let hours = secs / 3600
-            let mins = (secs % 3600) / 60
+        guard isAwake, let secs = remainingSeconds, secs > 0 else { return nil }
+        if secs < 60 {
+            return "\(secs)s"
+        }
+        let totalMins = Int(ceil(Double(secs) / 60.0))
+        let hours = totalMins / 60
+        let mins = totalMins % 60
+        if hours > 0 {
             return mins > 0 ? "\(hours)h\(mins)m" : "\(hours)h"
         }
-        if secs >= 60 {
-            return "\(Int(ceil(Double(secs) / 60.0)))m"
-        }
-        return "\(secs)s"
+        return "\(mins)m"
     }
 
     var formattedCountdown: String? {
-        guard let secs = remainingSeconds else { return nil }
+        guard let rawSecs = remainingSeconds else { return nil }
+        let secs = max(0, rawSecs)
         let hours = secs / 3600
         let mins = (secs % 3600) / 60
         let rem = secs % 60
@@ -287,18 +299,25 @@ final class ClamperlEngine {
     }
 
     func extendTimer(bySeconds seconds: Int) {
-        guard isManualSession, seconds > 0 else { return }
-        let base = manualEndDate ?? Date()
-        manualEndDate = base.addingTimeInterval(TimeInterval(seconds))
-        remainingSeconds = max(1, Int((manualEndDate?.timeIntervalSinceNow ?? 0).rounded(.up)))
+        guard isManualSession, let currentEnd = manualEndDate, seconds > 0 else { return }
+        let now = Date()
+        let maxEnd = now.addingTimeInterval(TimeInterval(Self.maxManualDurationSeconds))
+        let base = max(currentEnd, now)
+        let added = TimeInterval(min(seconds, Self.maxManualDurationSeconds))
+        let clampedEnd = min(base.addingTimeInterval(added), maxEnd)
+        manualEndDate = clampedEnd
+        let clampedLeft = min(Double(Self.maxManualDurationSeconds), max(1, clampedEnd.timeIntervalSince(now).rounded(.up)))
+        remainingSeconds = Int(clampedLeft)
         if !isDryRun {
             startCountdownTimer()
         }
     }
 
-    func stopAll() {
+    func stopAll(pauseAutoAwake: Bool = true) {
         isManualSession = false
-        isAutoAwakePaused = !activeApprovedApps.isEmpty
+        if pauseAutoAwake {
+            isAutoAwakePaused = !activeApprovedApps.isEmpty
+        }
         manualEndDate = nil
         countdownTimer?.invalidate()
         countdownTimer = nil
@@ -356,6 +375,8 @@ final class ClamperlEngine {
         countdownTimer?.invalidate()
         countdownTimer = nil
         if !isDryRun {
+            powerMonitor.stop()
+            appWatcher.stop()
             brightnessController.restore()
             sleepController.emergencyRestore()
         }
@@ -369,11 +390,19 @@ final class ClamperlEngine {
     }
 
     func applyActiveApprovedApps(_ active: [ApprovedApp]) {
-        activeApprovedApps = active
-        if active.isEmpty {
+        activeApprovedApps = ApprovedApp.sanitized(active)
+        if activeApprovedApps.isEmpty {
             isAutoAwakePaused = false
         }
         reevaluate()
+    }
+
+    func applyApprovedAppsForTesting(_ apps: [ApprovedApp]) {
+        approvedApps = ApprovedApp.sanitized(apps)
+    }
+
+    func setHasPasswordlessPmsetForTesting(_ value: Bool) {
+        hasPasswordlessPmset = value
     }
 
     func expireTimerForTesting() {
@@ -385,27 +414,30 @@ final class ClamperlEngine {
 
     private func handlePowerTransition(from previous: PowerSnapshot, to next: PowerSnapshot) {
         power = next
-
-        // Clear resolved notices automatically
-        if case .lowBattery = safetyNoticeKind, next.isOnACPower || next.batteryPercent > lowBatteryCutoff {
-            safetyNoticeKind = nil
-        }
-        if case .thermal = safetyNoticeKind, !next.isThermallyCritical || !next.isClamshellClosed {
-            safetyNoticeKind = nil
-        }
-
         reevaluate()
     }
 
     private func reevaluate() {
         guard !isDemoMode else { return }
 
+        if activeApprovedApps.isEmpty {
+            isAutoAwakePaused = false
+        }
+
+        // Clear resolved notices automatically
+        if case .lowBattery = safetyNoticeKind, !power.hasBattery || power.isOnACPower || power.batteryPercent > lowBatteryCutoff {
+            safetyNoticeKind = nil
+        }
+        if case .thermal = safetyNoticeKind, !power.isThermallyCritical || !power.isClamshellClosed {
+            safetyNoticeKind = nil
+        }
+
         // 1. Low battery safety cutoff (on battery only)
         if power.hasBattery && !power.isOnACPower && power.batteryPercent <= lowBatteryCutoff {
             let wasActive = isAwake
             let wantsToWake = isManualSession || (!isAutoAwakePaused && canAutoAwakeForApps)
             if wasActive || wantsToWake {
-                stopAll()
+                stopAll(pauseAutoAwake: false)
                 safetyNoticeKind = .lowBattery(power.batteryPercent)
                 if wasActive && sleepAtLowBattery {
                     if isDryRun {
@@ -420,8 +452,9 @@ final class ClamperlEngine {
 
         // 2. Thermal protection while lid is closed
         if power.isThermallyCritical && power.isClamshellClosed {
-            if isAwake || isManualSession {
-                stopAll()
+            let wantsToWake = isManualSession || (!isAutoAwakePaused && canAutoAwakeForApps)
+            if isAwake || wantsToWake {
+                stopAll(pauseAutoAwake: false)
                 safetyNoticeKind = .thermal
             }
             return
@@ -475,11 +508,13 @@ final class ClamperlEngine {
             } else {
                 isDimmed = true
             }
-        } else if !shouldDim && isDimmed {
+        } else if !shouldDim && (isDimmed || (!isDryRun && brightnessController.hasPendingRestore)) {
             if !isDryRun {
                 brightnessController.restore()
+                isDimmed = brightnessController.isDimmed
+            } else {
+                isDimmed = false
             }
-            isDimmed = false
         }
     }
 
@@ -487,18 +522,26 @@ final class ClamperlEngine {
         countdownTimer?.invalidate()
         guard manualEndDate != nil else { return }
 
-        countdownTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tickCountdown() }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        countdownTimer = timer
     }
 
     private func tickCountdown() {
         guard let end = manualEndDate else { return }
-        let left = Int(end.timeIntervalSinceNow.rounded(.up))
-        if left <= 0 {
-            stopAll()
+        let rawLeft = end.timeIntervalSinceNow.rounded(.up)
+        if !rawLeft.isFinite || rawLeft <= 0 {
+            isManualSession = false
+            manualEndDate = nil
+            remainingSeconds = nil
+            countdownTimer?.invalidate()
+            countdownTimer = nil
+            reevaluate()
         } else {
-            remainingSeconds = left
+            let clamped = min(rawLeft, Double(Self.maxManualDurationSeconds))
+            remainingSeconds = Int(clamped)
         }
     }
 

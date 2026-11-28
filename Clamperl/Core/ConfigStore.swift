@@ -7,22 +7,61 @@ struct ClamperlConfig: Codable, Equatable, Sendable {
     var lowBatteryCutoff: Int = 20
     var sleepAtLowBattery: Bool = true
     var approvedApps: [ApprovedApp] = []
+
+    init(
+        watchApprovedApps: Bool = true,
+        autoAwakeOnlyOnAC: Bool = false,
+        smartDimming: Bool = true,
+        lowBatteryCutoff: Int = 20,
+        sleepAtLowBattery: Bool = true,
+        approvedApps: [ApprovedApp] = []
+    ) {
+        self.watchApprovedApps = watchApprovedApps
+        self.autoAwakeOnlyOnAC = autoAwakeOnlyOnAC
+        self.smartDimming = smartDimming
+        self.lowBatteryCutoff = lowBatteryCutoff
+        self.sleepAtLowBattery = sleepAtLowBattery
+        self.approvedApps = approvedApps
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        watchApprovedApps = try c.decodeIfPresent(Bool.self, forKey: .watchApprovedApps) ?? true
+        autoAwakeOnlyOnAC = try c.decodeIfPresent(Bool.self, forKey: .autoAwakeOnlyOnAC) ?? false
+        smartDimming = try c.decodeIfPresent(Bool.self, forKey: .smartDimming) ?? true
+        lowBatteryCutoff = try c.decodeIfPresent(Int.self, forKey: .lowBatteryCutoff) ?? 20
+        sleepAtLowBattery = try c.decodeIfPresent(Bool.self, forKey: .sleepAtLowBattery) ?? true
+        approvedApps = try c.decodeIfPresent([ApprovedApp].self, forKey: .approvedApps) ?? []
+    }
+
+    func sanitized() -> ClamperlConfig {
+        ClamperlConfig(
+            watchApprovedApps: watchApprovedApps,
+            autoAwakeOnlyOnAC: autoAwakeOnlyOnAC,
+            smartDimming: smartDimming,
+            lowBatteryCutoff: max(10, min(50, lowBatteryCutoff)),
+            sleepAtLowBattery: sleepAtLowBattery,
+            approvedApps: ApprovedApp.sanitized(approvedApps)
+        )
+    }
 }
 
 @MainActor
 final class ConfigStore {
     let fileURL: URL
 
-    static var defaultFileURL: URL {
+    nonisolated static var defaultDirectory: URL {
         if let xdg = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"], !xdg.isEmpty {
             return URL(fileURLWithPath: xdg, isDirectory: true)
                 .appendingPathComponent("clamperl", isDirectory: true)
-                .appendingPathComponent("config.json")
         }
         return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".config", isDirectory: true)
             .appendingPathComponent("clamperl", isDirectory: true)
-            .appendingPathComponent("config.json")
+    }
+
+    static var defaultFileURL: URL {
+        defaultDirectory.appendingPathComponent("config.json")
     }
 
     init(fileURL: URL = ConfigStore.defaultFileURL) {
@@ -30,9 +69,13 @@ final class ConfigStore {
     }
 
     func load() -> ClamperlConfig {
-        if let data = try? Data(contentsOf: fileURL),
-           let decoded = try? JSONDecoder().decode(ClamperlConfig.self, from: data) {
-            return decoded
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            if let data = try? Data(contentsOf: fileURL),
+               let decoded = try? JSONDecoder().decode(ClamperlConfig.self, from: data) {
+                return decoded.sanitized()
+            }
+            // Existing file is unreadable or malformed; return defaults without clobbering user's file
+            return ClamperlConfig()
         }
 
         // First run: seed ~/.config/clamperl/config.json cleanly

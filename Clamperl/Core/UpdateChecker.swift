@@ -74,7 +74,7 @@ final class UpdateChecker {
         remote.compare(current, options: .numeric) == .orderedDescending
     }
 
-    static func unpackAndPrepareApp(fromZip zipURL: URL, into workDir: URL) throws -> URL {
+    nonisolated static func unpackAndPrepareApp(fromZip zipURL: URL, into workDir: URL) throws -> URL {
         try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
 
         let unzip = Process()
@@ -99,29 +99,42 @@ final class UpdateChecker {
         try? xattr.run()
         xattr.waitUntilExit()
 
-        let sign = Process()
-        sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-        sign.arguments = ["--force", "--deep", "--sign", "-", newApp.path]
-        sign.standardOutput = FileHandle.nullDevice
-        sign.standardError = FileHandle.nullDevice
-        try? sign.run()
-        sign.waitUntilExit()
+        if FileManager.default.fileExists(atPath: newApp.appendingPathComponent("Contents/Info.plist").path) {
+            let sign = Process()
+            sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+            sign.arguments = ["--force", "--deep", "--sign", "-", newApp.path]
+            sign.standardOutput = FileHandle.nullDevice
+            sign.standardError = FileHandle.nullDevice
+            try sign.run()
+            sign.waitUntilExit()
+            guard sign.terminationStatus == 0 else {
+                throw UpdateError.signFailed
+            }
+        }
 
         return newApp
     }
 
-    static func atomicSwapScript(pid: Int32, stagedApp: URL, targetApp: URL) -> String {
-        let backupPath = targetApp.path + ".clamperl-backup"
+    private nonisolated static func shellQuote(_ path: String) -> String {
+        "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    nonisolated static func atomicSwapScript(pid: Int32, stagedApp: URL, targetApp: URL) -> String {
+        let backup = shellQuote(targetApp.path + ".clamperl-backup")
+        let target = shellQuote(targetApp.path)
+        let staged = shellQuote(stagedApp.path)
+        let workDir = shellQuote(stagedApp.deletingLastPathComponent().path)
         return """
-        while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done
-        rm -rf "\(backupPath)"
-        mv "\(targetApp.path)" "\(backupPath)" || exit 1
-        if mv "\(stagedApp.path)" "\(targetApp.path)"; then
-          rm -rf "\(backupPath)"
-          open "\(targetApp.path)"
+        i=0
+        while kill -0 \(pid) 2>/dev/null && [ $i -lt 150 ]; do sleep 0.2; i=$((i + 1)); done
+        rm -rf \(backup)
+        mv \(target) \(backup) || exit 1
+        if mv \(staged) \(target); then
+          rm -rf \(backup) \(workDir)
+          open \(target)
         else
-          mv "\(backupPath)" "\(targetApp.path)"
-          open "\(targetApp.path)"
+          mv \(backup) \(target)
+          open \(target)
           exit 1
         fi
         """
@@ -130,9 +143,15 @@ final class UpdateChecker {
     func installAvailableUpdate() async {
         guard let release = availableRelease, !isUpdating else { return }
         let currentApp = Bundle.main.bundleURL
+        guard currentApp.pathExtension == "app" else {
+            statusMessage = "Move Clamperl to /Applications to update"
+            return
+        }
         let parentDir = currentApp.deletingLastPathComponent().path
         guard FileManager.default.isWritableFile(atPath: parentDir) else {
-            statusMessage = "Move Clamperl to /Applications to update"
+            statusMessage = parentDir == "/Applications"
+                ? "Need write permission in /Applications"
+                : "Move Clamperl to /Applications to update"
             return
         }
 
@@ -140,10 +159,19 @@ final class UpdateChecker {
         statusMessage = "Downloading v\(release.version)…"
 
         do {
-            let (tmpZip, _) = try await URLSession.shared.download(from: release.downloadURL)
+            let (tmpZip, response) = try await URLSession.shared.download(from: release.downloadURL)
+            defer { try? FileManager.default.removeItem(at: tmpZip) }
+
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard code == 200 else {
+                throw UpdateError.downloadFailed
+            }
+
             let workDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("clamperl-update-\(UUID().uuidString)")
-            let newApp = try Self.unpackAndPrepareApp(fromZip: tmpZip, into: workDir)
+            let newApp = try await Task.detached(priority: .userInitiated) {
+                try Self.unpackAndPrepareApp(fromZip: tmpZip, into: workDir)
+            }.value
 
             let script = Self.atomicSwapScript(
                 pid: ProcessInfo.processInfo.processIdentifier,
@@ -163,9 +191,19 @@ final class UpdateChecker {
         }
     }
 
+    func setStatusMessageForTesting(_ message: String?) {
+        statusMessage = message
+    }
+
+    func setAvailableReleaseForTesting(_ release: ReleaseInfo?) {
+        availableRelease = release
+    }
+
     enum UpdateError: Error {
+        case downloadFailed
         case unpackFailed
         case appMissing
+        case signFailed
     }
 
     private struct GitHubRelease: Decodable {

@@ -1,16 +1,27 @@
 import AppKit
 import SwiftUI
 
+enum SettingsTab: Hashable {
+    case power
+    case apps
+}
+
 struct SettingsView: View {
     @Bindable var engine: ClamperlEngine
+    @State private var selectedTab: SettingsTab
+
+    init(engine: ClamperlEngine, initialTab: SettingsTab = .power) {
+        self.engine = engine
+        _selectedTab = State(initialValue: initialTab)
+    }
 
     var body: some View {
-        TabView {
-            Tab("Power", systemImage: "bolt.fill") {
+        TabView(selection: $selectedTab) {
+            Tab("Power", systemImage: "bolt.fill", value: SettingsTab.power) {
                 powerSettings
             }
 
-            Tab("Apps", systemImage: "app.badge.checkmark") {
+            Tab("Apps", systemImage: "app.badge.checkmark", value: SettingsTab.apps) {
                 appsSettings
             }
         }
@@ -77,24 +88,28 @@ struct SettingsView: View {
             Section("General") {
                 Toggle("Launch at login", isOn: $engine.launchAtLogin)
 
-                LabeledContent("Version \(engine.updateChecker.currentVersion)") {
-                    HStack(spacing: 8) {
+                LabeledContent {
+                    if let release = engine.updateChecker.availableRelease {
+                        Button(engine.updateChecker.isUpdating ? "Installing…" : "Install v\(release.version)") {
+                            Task { await engine.updateChecker.installAvailableUpdate() }
+                        }
+                        .disabled(engine.updateChecker.isUpdating)
+                        .controlSize(.small)
+                    } else {
+                        Button(engine.updateChecker.isChecking ? "Checking…" : "Check for Updates") {
+                            Task { await engine.updateChecker.checkForUpdates(userInitiated: true) }
+                        }
+                        .disabled(engine.updateChecker.isChecking)
+                        .controlSize(.small)
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Version \(engine.updateChecker.currentVersion)")
                         if let msg = engine.updateChecker.statusMessage {
                             Text(msg)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                        }
-                        if let release = engine.updateChecker.availableRelease {
-                            Button("Install v\(release.version)") {
-                                Task { await engine.updateChecker.installAvailableUpdate() }
-                            }
-                            .controlSize(.small)
-                        } else {
-                            Button(engine.updateChecker.isChecking ? "Checking…" : "Check for Updates") {
-                                Task { await engine.updateChecker.checkForUpdates(userInitiated: true) }
-                            }
-                            .disabled(engine.updateChecker.isChecking)
-                            .controlSize(.small)
+                                .lineLimit(2)
                         }
                     }
                 }
@@ -104,7 +119,9 @@ struct SettingsView: View {
     }
 
     private var appsSettings: some View {
-        Form {
+        let activeIDs = Set(engine.activeApprovedApps.map(\.bundleIdentifier))
+
+        return Form {
             Section {
                 Toggle("Auto-awake while approved apps run", isOn: $engine.watchApprovedApps)
                 Toggle("Only when plugged in", isOn: $engine.autoAwakeOnlyOnAC)
@@ -124,7 +141,7 @@ struct SettingsView: View {
                         ApprovedAppRow(
                             app: app,
                             icon: engine.appWatcher.icon(for: app.bundleIdentifier),
-                            isRunning: engine.activeApprovedApps.contains { $0.bundleIdentifier == app.bundleIdentifier },
+                            isRunning: activeIDs.contains(app.bundleIdentifier),
                             onToggle: { engine.toggleApp(app.bundleIdentifier) },
                             onRemove: { engine.removeApp(app.bundleIdentifier) }
                         )
@@ -133,6 +150,11 @@ struct SettingsView: View {
             } header: {
                 HStack {
                     Text("Approved Apps")
+                    if !engine.approvedApps.isEmpty {
+                        Text("\(engine.approvedApps.count)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     Spacer()
                     Menu {
                         let running = engine.appWatcher.runningAddableApps()
@@ -144,8 +166,8 @@ struct SettingsView: View {
                                     }
                                 }
                             }
+                            Divider()
                         }
-                        Divider()
                         Button("Choose from Applications…") {
                             pickAppFromDisk()
                         }
@@ -195,14 +217,19 @@ private struct ApprovedAppRow: View {
             if let icon {
                 Image(nsImage: icon)
                     .resizable()
+                    .aspectRatio(contentMode: .fit)
                     .frame(width: 20, height: 20)
             } else {
                 Image(systemName: "app.dashed")
+                    .font(.system(size: 16))
                     .foregroundStyle(.secondary)
                     .frame(width: 20, height: 20)
             }
 
             Text(app.name)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(app.name)
 
             if isRunning {
                 Circle()
@@ -210,9 +237,9 @@ private struct ApprovedAppRow: View {
                     .frame(width: 6, height: 6)
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            Toggle("", isOn: Binding(get: { app.isEnabled }, set: { _ in onToggle() }))
+            Toggle("Enable \(app.name)", isOn: Binding(get: { app.isEnabled }, set: { _ in onToggle() }))
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .labelsHidden()

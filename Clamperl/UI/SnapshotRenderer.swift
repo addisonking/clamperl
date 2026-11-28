@@ -56,6 +56,101 @@ enum SnapshotRenderer {
         )
     }
 
+    /// Renders visual edge cases (many active auto apps, max 24h timer cap, stacked banners,
+    /// long app names, and crowded Settings tabs) to verify nothing clips or overflows.
+    static func renderEdgeCases(to directoryPath: String) {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+
+        let outDir = URL(fileURLWithPath: directoryPath, isDirectory: true)
+        try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        // 1. Many active approved apps (12 apps, including a very long name)
+        let manyAppsList: [ApprovedApp] = [
+            ApprovedApp(bundleIdentifier: "com.microsoft.VSCodeInsiders", name: "Visual Studio Code - Insiders", isEnabled: true),
+            ApprovedApp(bundleIdentifier: "com.docker.docker", name: "Docker Desktop", isEnabled: true),
+            ApprovedApp(bundleIdentifier: "com.t3tools.t3code", name: "T3 Code", isEnabled: true),
+            ApprovedApp(bundleIdentifier: "com.mitchellh.ghostty", name: "Ghostty", isEnabled: true),
+            ApprovedApp(bundleIdentifier: "com.apple.dt.Xcode", name: "Xcode", isEnabled: true),
+            ApprovedApp(bundleIdentifier: "com.jetbrains.intellij", name: "IntelliJ IDEA Ultimate Edition", isEnabled: true),
+            ApprovedApp(bundleIdentifier: "com.figma.Desktop", name: "Figma", isEnabled: true),
+            ApprovedApp(bundleIdentifier: "com.tinyspeck.slackmacgap", name: "Slack", isEnabled: true),
+            ApprovedApp(bundleIdentifier: "com.linear", name: "Linear", isEnabled: true),
+            ApprovedApp(bundleIdentifier: "com.obsproject.obs-studio", name: "OBS Studio", isEnabled: true),
+            ApprovedApp(bundleIdentifier: "com.blenderfoundation.blender", name: "Blender 4.3 LTS", isEnabled: true),
+            ApprovedApp(bundleIdentifier: "com.example.superlong", name: "Enterprise Distributed Build Orchestrator Pro", isEnabled: true),
+        ]
+        let manyAppsEngine = ClamperlEngine(dryRun: true)
+        manyAppsEngine.applyActiveApprovedApps(manyAppsList)
+        renderPopover(
+            view: MenuBarPopoverView(engine: manyAppsEngine),
+            appearance: .darkAqua,
+            to: outDir.appendingPathComponent("edge-many-apps-popover.png")
+        )
+
+        // 2. Super high timer pushed past cap (clamped cleanly at 24h with +30m disabled)
+        let maxTimerEngine = ClamperlEngine(dryRun: true)
+        maxTimerEngine.startManualSession(duration: .hour4)
+        for _ in 0..<100 {
+            maxTimerEngine.extendTimer(bySeconds: 1800)
+        }
+        renderPopover(
+            view: MenuBarPopoverView(engine: maxTimerEngine),
+            appearance: .darkAqua,
+            to: outDir.appendingPathComponent("edge-max-timer-popover.png")
+        )
+
+        // 3. Stacked banners: low battery warning + lid-closed helper + update available
+        let stackedEngine = ClamperlEngine(dryRun: true)
+        stackedEngine.setHasPasswordlessPmsetForTesting(false)
+        stackedEngine.updateChecker.setAvailableReleaseForTesting(
+            ReleaseInfo(
+                version: "1.2.0",
+                downloadURL: URL(string: "https://example.com/Clamperl.zip")!,
+                releaseURL: URL(string: "https://example.com/release")!
+            )
+        )
+        stackedEngine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 50, isOnACPower: false))
+        stackedEngine.startManualSession(duration: .hour1)
+        stackedEngine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 15, isOnACPower: false))
+        renderPopover(
+            view: MenuBarPopoverView(engine: stackedEngine),
+            appearance: .darkAqua,
+            to: outDir.appendingPathComponent("edge-stacked-banners-popover.png")
+        )
+
+        // 4. Settings > Apps tab with 15 approved apps (long names, missing icons, running dots)
+        let settingsAppsEngine = ClamperlEngine(dryRun: true)
+        let extraApps = manyAppsList + [
+            ApprovedApp(bundleIdentifier: "com.example.disabled1", name: "HandBrake Video Transcoder", isEnabled: false),
+            ApprovedApp(bundleIdentifier: "com.example.disabled2", name: "DaVinci Resolve Studio 19", isEnabled: false),
+            ApprovedApp(bundleIdentifier: "com.example.disabled3", name: "PostgreSQL Local Cluster Manager", isEnabled: false),
+        ]
+        settingsAppsEngine.applyApprovedAppsForTesting(extraApps)
+        settingsAppsEngine.applyActiveApprovedApps(Array(manyAppsList.prefix(5)))
+        renderWindow(
+            view: SettingsView(engine: settingsAppsEngine, initialTab: .apps),
+            appearance: .darkAqua,
+            to: outDir.appendingPathComponent("edge-settings-many-apps.png")
+        )
+
+        // 5. Settings > Power tab with long update status message + install button
+        let settingsPowerEngine = ClamperlEngine(dryRun: true)
+        settingsPowerEngine.setHasPasswordlessPmsetForTesting(false)
+        settingsPowerEngine.updateChecker.setStatusMessageForTesting("Move Clamperl to /Applications to update")
+        settingsPowerEngine.updateChecker.setAvailableReleaseForTesting(
+            ReleaseInfo(
+                version: "1.2.0",
+                downloadURL: URL(string: "https://example.com/Clamperl.zip")!,
+                releaseURL: URL(string: "https://example.com/release")!
+            )
+        )
+        renderWindow(
+            view: SettingsView(engine: settingsPowerEngine, initialTab: .power),
+            appearance: .darkAqua,
+            to: outDir.appendingPathComponent("edge-settings-power-status.png")
+        )
+    }
+
     /// Drives the live MenuBarPopoverView through every state transition and dumps numbered PNG frames
     /// for ffmpeg encoding into a smooth demo video — completely offscreen/background.
     static func recordDemoFrames(to directoryPath: String) {

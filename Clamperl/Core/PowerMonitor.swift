@@ -26,7 +26,7 @@ struct PowerSnapshot: Equatable, Sendable {
     }
 
     var isThermallyCritical: Bool {
-        thermalState == .critical
+        thermalState == .serious || thermalState == .critical
     }
 }
 
@@ -40,6 +40,7 @@ final class PowerMonitor {
     private var observers: [NSObjectProtocol] = []
 
     func start() {
+        stop()
         refresh()
 
         let context = Unmanaged.passUnretained(self).toOpaque()
@@ -73,9 +74,11 @@ final class PowerMonitor {
         )
 
         // Lightweight poll for clamshell & Thunderbolt port changes (IOKit has no single unified notification)
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 3.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        pollTimer = timer
     }
 
     func stop() {
@@ -145,7 +148,15 @@ final class PowerMonitor {
     }
 
     private static func detectExternalDisplay() -> Bool {
-        NSScreen.screens.contains { screen in
+        var displayCount: UInt32 = 0
+        CGGetOnlineDisplayList(0, nil, &displayCount)
+        if displayCount > 0 {
+            var displays = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
+            if CGGetOnlineDisplayList(displayCount, &displays, &displayCount) == .success {
+                return displays.prefix(Int(displayCount)).contains { CGDisplayIsBuiltin($0) == 0 }
+            }
+        }
+        return NSScreen.screens.contains { screen in
             guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
                 return false
             }
@@ -154,6 +165,7 @@ final class PowerMonitor {
     }
 
     private static func detectThunderboltDock(isOnAC: Bool, hasExternalDisplay: Bool) -> Bool {
+        guard isOnAC else { return false }
         // Check IORegistry for any external Thunderbolt 3/4/5 device (Route String != 0; host routers are 0)
         var iterator: io_iterator_t = 0
         if let matching = IOServiceMatching("IOThunderboltSwitch"),
