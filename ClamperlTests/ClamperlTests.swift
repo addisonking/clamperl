@@ -182,6 +182,34 @@ struct ClamperlTests {
         #expect(engine.safetyNoticeKind == nil)
     }
 
+    @Test func configStorePersistsDotfileJSONRoundTrip() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("clamperl-config-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let configURL = dir.appendingPathComponent("config.json")
+        let store = ConfigStore(fileURL: configURL)
+
+        // First load seeds defaults on disk
+        let initial = store.load()
+        #expect(FileManager.default.fileExists(atPath: configURL.path))
+        #expect(initial.lowBatteryCutoff == 20)
+        #expect(initial.approvedApps.isEmpty)
+
+        // Saving custom config survives reload cleanly
+        var custom = initial
+        custom.lowBatteryCutoff = 35
+        custom.autoPauseWhenUndocked = true
+        custom.autoAwakeOnlyOnAC = true
+        custom.approvedApps = [
+            ApprovedApp(bundleIdentifier: "com.t3tools.t3code", name: "T3 Code", isEnabled: true),
+        ]
+        store.save(custom)
+
+        let reloaded = ConfigStore(fileURL: configURL).load()
+        #expect(reloaded == custom)
+    }
+
     @Test func approvedAppsListAllowsEmptyPersistence() {
         let watcher = AppWatcher()
         let testID = "com.example.clamperl.testapp"

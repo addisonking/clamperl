@@ -4,6 +4,8 @@ import SwiftUI
 struct MenuBarPopoverView: View {
     @Bindable var engine: ClamperlEngine
     @Environment(\.openSettings) private var openSettings
+    @State private var lastActiveTrigger: AwakeTrigger = .manual(.indefinite)
+    @State private var lastCountdown: String = ""
 
     private let timerPresets: [SessionDuration] = [.min30, .hour1, .hour2, .hour4]
 
@@ -34,13 +36,33 @@ struct MenuBarPopoverView: View {
             Divider()
                 .padding(.horizontal, 12)
 
-            // Every state is naturally 26pt tall -> tight margins, zero height jump, zero ghosting
-            sessionRow
-                .frame(height: 26)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .transaction { $0.animation = nil }
+            // Fixed-tree ZStack: blur + micro-scale + spring morph (zero relayout, 120Hz GPU)
+            ZStack(alignment: .leading) {
+                HStack(spacing: 6) {
+                    ForEach(timerPresets) { duration in
+                        DurationButton(label: duration.label) {
+                            engine.startManualSession(duration: duration)
+                        }
+                    }
+                }
+                .opacity(engine.isAwake ? 0 : 1)
+                .scaleEffect(engine.isAwake ? 0.96 : 1.0)
+                .blur(radius: engine.isAwake ? 4 : 0)
+                .offset(y: engine.isAwake ? -2 : 0)
+                .allowsHitTesting(!engine.isAwake)
+
+                activeSessionRow
+                    .opacity(engine.isAwake ? 1 : 0)
+                    .scaleEffect(engine.isAwake ? 1.0 : 0.96)
+                    .blur(radius: engine.isAwake ? 0 : 4)
+                    .offset(y: engine.isAwake ? 0 : 2)
+                    .allowsHitTesting(engine.isAwake)
+            }
+            .frame(height: 26)
+            .frame(maxWidth: .infinity)
+            .animation(.spring(response: 0.34, dampingFraction: 0.88), value: engine.isAwake)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
 
             if let notice = engine.safetyNotice {
                 Divider()
@@ -101,24 +123,38 @@ struct MenuBarPopoverView: View {
             .padding(.vertical, 5)
         }
         .frame(width: 264)
+        .onAppear {
+            if engine.trigger.isActive { lastActiveTrigger = engine.trigger }
+            if let c = engine.formattedCountdown { lastCountdown = c }
+        }
+        .onChange(of: engine.trigger) { _, next in
+            if next.isActive { lastActiveTrigger = next }
+        }
+        .onChange(of: engine.formattedCountdown) { _, next in
+            if let next { lastCountdown = next }
+        }
     }
 
     @ViewBuilder
-    private var sessionRow: some View {
-        if !engine.isAwake {
-            HStack(spacing: 6) {
-                ForEach(timerPresets) { duration in
-                    DurationButton(label: duration.label) {
-                        engine.startManualSession(duration: duration)
-                    }
-                }
+    private var activeSessionRow: some View {
+        let displayed = engine.trigger.isActive ? engine.trigger : lastActiveTrigger
+        switch displayed {
+        case .inactive, .manual(.indefinite):
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 7, height: 7)
+                Text("Awake indefinitely")
+                    .font(.system(size: 12.5, weight: .medium))
+                Spacer()
             }
-        } else if let countdown = engine.formattedCountdown {
+        case .manual:
+            let countdown = engine.formattedCountdown ?? lastCountdown
             HStack(spacing: 6) {
                 Text(countdown)
                     .font(.system(size: 14, weight: .semibold).monospacedDigit())
                     .contentTransition(.numericText())
-                    .animation(.easeInOut(duration: 0.16), value: countdown)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.86), value: countdown)
                 Text("left")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
@@ -129,7 +165,7 @@ struct MenuBarPopoverView: View {
                     engine.extendTimer(bySeconds: 1800)
                 }
             }
-        } else if case .approvedApps(let names) = engine.trigger {
+        case .approvedApps(let names):
             HStack(spacing: 7) {
                 Circle()
                     .fill(.green)
@@ -140,15 +176,6 @@ struct MenuBarPopoverView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                Spacer()
-            }
-        } else {
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: 7, height: 7)
-                Text("Awake indefinitely")
-                    .font(.system(size: 12.5, weight: .medium))
                 Spacer()
             }
         }
@@ -176,6 +203,7 @@ private struct DurationButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
     }
 }
@@ -210,6 +238,7 @@ private struct MenuActionRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
     }
 }

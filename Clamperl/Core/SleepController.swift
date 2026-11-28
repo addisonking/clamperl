@@ -84,7 +84,7 @@ final class SleepController {
     func emergencyRestore() {
         release()
         if hasPasswordlessPmset {
-            _ = Self.runPmsetDisableSleep(false)
+            _ = Self.runPmsetDisableSleep(false, synchronous: true)
         }
     }
 
@@ -122,8 +122,20 @@ final class SleepController {
         }
     }
 
+    private nonisolated static let pmsetQueue = DispatchQueue(label: "com.addisonking.clamperl.pmset", qos: .userInitiated)
+
     @discardableResult
-    private static func runPmsetDisableSleep(_ disabled: Bool) -> Bool {
+    private static func runPmsetDisableSleep(_ disabled: Bool, synchronous: Bool = false) -> Bool {
+        if synchronous {
+            return executePmsetDisableSleep(disabled)
+        }
+        pmsetQueue.async {
+            _ = executePmsetDisableSleep(disabled)
+        }
+        return true
+    }
+
+    private nonisolated static func executePmsetDisableSleep(_ disabled: Bool) -> Bool {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
         proc.arguments = ["-n", "/usr/bin/pmset", "-a", "disablesleep", disabled ? "1" : "0"]

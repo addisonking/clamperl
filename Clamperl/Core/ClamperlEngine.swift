@@ -64,6 +64,7 @@ final class ClamperlEngine {
     let brightnessController = BrightnessController()
     let appWatcher = AppWatcher()
     let updateChecker = UpdateChecker()
+    let configStore: ConfigStore
 
     // Session state
     private(set) var trigger: AwakeTrigger = .inactive
@@ -80,18 +81,11 @@ final class ClamperlEngine {
 
     var safetyNotice: String? { safetyNoticeKind?.message }
 
-    // User preferences (backed by UserDefaults)
-    var selectedDuration: SessionDuration {
-        didSet {
-            guard !isDryRun else { return }
-            UserDefaults.standard.set(selectedDuration.rawValue, forKey: Keys.duration)
-        }
-    }
+    // User preferences (persisted in ~/.config/clamperl/config.json)
+    var selectedDuration: SessionDuration = .hour1
     var watchApprovedApps: Bool {
         didSet {
-            if !isDryRun {
-                UserDefaults.standard.set(watchApprovedApps, forKey: Keys.watchApps)
-            }
+            persistConfig()
             if watchApprovedApps {
                 isAutoAwakePaused = false
             }
@@ -100,25 +94,19 @@ final class ClamperlEngine {
     }
     var autoAwakeOnlyOnAC: Bool {
         didSet {
-            if !isDryRun {
-                UserDefaults.standard.set(autoAwakeOnlyOnAC, forKey: Keys.autoAwakeOnlyOnAC)
-            }
+            persistConfig()
             reevaluate()
         }
     }
     var smartDimming: Bool {
         didSet {
-            if !isDryRun {
-                UserDefaults.standard.set(smartDimming, forKey: Keys.smartDimming)
-            }
+            persistConfig()
             reevaluate()
         }
     }
     var autoPauseWhenUndocked: Bool {
         didSet {
-            if !isDryRun {
-                UserDefaults.standard.set(autoPauseWhenUndocked, forKey: Keys.pauseUndocked)
-            }
+            persistConfig()
             reevaluate()
         }
     }
@@ -129,17 +117,12 @@ final class ClamperlEngine {
                 lowBatteryCutoff = clamped
                 return
             }
-            if !isDryRun {
-                UserDefaults.standard.set(lowBatteryCutoff, forKey: Keys.batteryCutoff)
-            }
+            persistConfig()
             reevaluate()
         }
     }
     var sleepAtLowBattery: Bool {
-        didSet {
-            guard !isDryRun else { return }
-            UserDefaults.standard.set(sleepAtLowBattery, forKey: Keys.sleepAtLowBattery)
-        }
+        didSet { persistConfig() }
     }
     var launchAtLogin: Bool {
         didSet {
@@ -158,24 +141,19 @@ final class ClamperlEngine {
     private var countdownTimer: Timer?
     private var isDemoMode = false
     private var isDryRun = false
+    private var isInitialized = false
 
-    private enum Keys {
-        static let duration = "clamperl.pref.duration"
-        static let watchApps = "clamperl.pref.watchApps"
-        static let autoAwakeOnlyOnAC = "clamperl.pref.autoAwakeOnlyOnAC"
-        static let smartDimming = "clamperl.pref.smartDimming"
-        static let pauseUndocked = "clamperl.pref.pauseUndocked"
-        static let batteryCutoff = "clamperl.pref.batteryCutoff"
-        static let sleepAtLowBattery = "clamperl.pref.sleepAtLowBattery"
-    }
-
-    init(demoMode: Bool = false, dryRun: Bool = false) {
+    init(
+        demoMode: Bool = false,
+        dryRun: Bool = false,
+        configStore: ConfigStore = ConfigStore()
+    ) {
         let dry = demoMode || dryRun
         self.isDemoMode = demoMode
         self.isDryRun = dry
+        self.configStore = configStore
 
         if dry {
-            selectedDuration = .hour1
             watchApprovedApps = true
             autoAwakeOnlyOnAC = false
             smartDimming = true
@@ -184,34 +162,26 @@ final class ClamperlEngine {
             sleepAtLowBattery = true
             launchAtLogin = false
             hasPasswordlessPmset = true
+            isInitialized = true
             if demoMode {
                 configureDemoState()
             }
             return
         }
 
-        let defaults = UserDefaults.standard
-        defaults.register(defaults: [
-            Keys.duration: SessionDuration.hour1.rawValue,
-            Keys.watchApps: true,
-            Keys.autoAwakeOnlyOnAC: false,
-            Keys.smartDimming: true,
-            Keys.pauseUndocked: false,
-            Keys.batteryCutoff: 20,
-            Keys.sleepAtLowBattery: true,
-        ])
-
-        selectedDuration = SessionDuration(rawValue: defaults.integer(forKey: Keys.duration)) ?? .hour1
-        watchApprovedApps = defaults.bool(forKey: Keys.watchApps)
-        autoAwakeOnlyOnAC = defaults.bool(forKey: Keys.autoAwakeOnlyOnAC)
-        smartDimming = defaults.bool(forKey: Keys.smartDimming)
-        autoPauseWhenUndocked = defaults.bool(forKey: Keys.pauseUndocked)
-        lowBatteryCutoff = max(10, min(50, defaults.integer(forKey: Keys.batteryCutoff)))
-        sleepAtLowBattery = defaults.bool(forKey: Keys.sleepAtLowBattery)
+        let config = configStore.load()
+        watchApprovedApps = config.watchApprovedApps
+        autoAwakeOnlyOnAC = config.autoAwakeOnlyOnAC
+        smartDimming = config.smartDimming
+        autoPauseWhenUndocked = config.autoPauseWhenUndocked
+        lowBatteryCutoff = max(10, min(50, config.lowBatteryCutoff))
+        sleepAtLowBattery = config.sleepAtLowBattery
         launchAtLogin = SMAppService.mainApp.status == .enabled
 
+        appWatcher.setApprovedApps(config.approvedApps)
         approvedApps = appWatcher.approvedApps
         hasPasswordlessPmset = sleepController.hasPasswordlessPmset
+        isInitialized = true
 
         powerMonitor.onChange = { [weak self] previous, next in
             self?.handlePowerTransition(from: previous, to: next)
@@ -224,6 +194,10 @@ final class ClamperlEngine {
             }
             self?.reevaluate()
         }
+        appWatcher.onApprovedAppsChanged = { [weak self] apps in
+            self?.approvedApps = apps
+            self?.persistConfig()
+        }
 
         powerMonitor.start()
         appWatcher.start()
@@ -232,6 +206,21 @@ final class ClamperlEngine {
         reevaluate()
 
         Task { await updateChecker.checkForUpdates() }
+    }
+
+    private func persistConfig() {
+        guard isInitialized, !isDryRun else { return }
+        configStore.save(
+            ClamperlConfig(
+                watchApprovedApps: watchApprovedApps,
+                autoAwakeOnlyOnAC: autoAwakeOnlyOnAC,
+                smartDimming: smartDimming,
+                autoPauseWhenUndocked: autoPauseWhenUndocked,
+                lowBatteryCutoff: lowBatteryCutoff,
+                sleepAtLowBattery: sleepAtLowBattery,
+                approvedApps: approvedApps
+            )
+        )
     }
 
     var isAwake: Bool { trigger.isActive }
@@ -321,16 +310,18 @@ final class ClamperlEngine {
         isManualSession = false
         isAutoAwakePaused = !activeApprovedApps.isEmpty
         manualEndDate = nil
-        remainingSeconds = nil
         countdownTimer?.invalidate()
         countdownTimer = nil
+
+        // Update all observable UI state together BEFORE any I/O so no intermediate frame can flash
+        trigger = .inactive
+        remainingSeconds = nil
+        isDimmed = false
 
         if !isDryRun {
             sleepController.release()
             brightnessController.restore()
         }
-        isDimmed = false
-        trigger = .inactive
     }
 
     func dismissSafetyNotice() {

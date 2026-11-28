@@ -10,23 +10,20 @@ struct ApprovedApp: Identifiable, Codable, Equatable, Sendable {
 
 @MainActor
 final class AppWatcher {
-    private static let storageKey = "clamperl.approvedApps.v2"
-
-    static let defaultApps: [ApprovedApp] = []
-
     private(set) var approvedApps: [ApprovedApp]
     private(set) var activeApprovedApps: [ApprovedApp] = []
     var onChange: (([ApprovedApp]) -> Void)?
+    var onApprovedAppsChanged: (([ApprovedApp]) -> Void)?
 
     private var observers: [NSObjectProtocol] = []
 
-    init() {
-        if let data = UserDefaults.standard.data(forKey: Self.storageKey),
-           let decoded = try? JSONDecoder().decode([ApprovedApp].self, from: data) {
-            approvedApps = decoded
-        } else {
-            approvedApps = Self.defaultApps
-        }
+    init(initialApps: [ApprovedApp] = []) {
+        approvedApps = initialApps
+    }
+
+    func setApprovedApps(_ apps: [ApprovedApp]) {
+        approvedApps = apps
+        refreshRunning()
     }
 
     func start() {
@@ -62,20 +59,20 @@ final class AppWatcher {
     func toggle(bundleIdentifier: String) {
         guard let idx = approvedApps.firstIndex(where: { $0.bundleIdentifier == bundleIdentifier }) else { return }
         approvedApps[idx].isEnabled.toggle()
-        persist()
+        onApprovedAppsChanged?(approvedApps)
         refreshRunning()
     }
 
     func add(bundleIdentifier: String, name: String) {
         guard !approvedApps.contains(where: { $0.bundleIdentifier == bundleIdentifier }) else { return }
         approvedApps.insert(ApprovedApp(bundleIdentifier: bundleIdentifier, name: name, isEnabled: true), at: 0)
-        persist()
+        onApprovedAppsChanged?(approvedApps)
         refreshRunning()
     }
 
     func remove(bundleIdentifier: String) {
         approvedApps.removeAll { $0.bundleIdentifier == bundleIdentifier }
-        persist()
+        onApprovedAppsChanged?(approvedApps)
         refreshRunning()
     }
 
@@ -119,12 +116,6 @@ final class AppWatcher {
         if matched != activeApprovedApps {
             activeApprovedApps = matched
             onChange?(matched)
-        }
-    }
-
-    private func persist() {
-        if let data = try? JSONEncoder().encode(approvedApps) {
-            UserDefaults.standard.set(data, forKey: Self.storageKey)
         }
     }
 }

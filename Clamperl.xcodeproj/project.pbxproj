@@ -13,6 +13,7 @@
 		36CD88FAA53CA4E53BF09320 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AE914AA59CCC86FB8A46543 /* SettingsView.swift */; };
 		3CD7B193A596B3888BDBDC01 /* ClamperlEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB4797ECA960EA30ACC4B690 /* ClamperlEngine.swift */; };
 		55D16DD6FD103488488316E9 /* MenuBarPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 194C90878E8862ED94C3D4CD /* MenuBarPopoverView.swift */; };
+		59A372201277BCD31C1BC3A2 /* ConfigStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BB036FF2F52B2DD2D7541F4 /* ConfigStore.swift */; };
 		77EFE44B9969BC0879D4E978 /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2DB5D1A2FC726C8F952A27E7 /* AppKit.framework */; };
 		9CF96F9D3A517C0F5F3BE870 /* PowerMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = CED63225D908B2C045EBC6F1 /* PowerMonitor.swift */; };
 		9D2705B58D7988C3423E8C99 /* SleepController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D6601274FE12AA1E0FB9132 /* SleepController.swift */; };
@@ -46,6 +47,7 @@
 		5D6601274FE12AA1E0FB9132 /* SleepController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepController.swift; sourceTree = "<group>"; };
 		767F67F35B3B542BA2D686E7 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7A66B237DA6F73E1671EB6FC /* ClamperlTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClamperlTests.swift; sourceTree = "<group>"; };
+		7BB036FF2F52B2DD2D7541F4 /* ConfigStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigStore.swift; sourceTree = "<group>"; };
 		81A8D417BB73B17FC9E597C2 /* IOKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOKit.framework; path = System/Library/Frameworks/IOKit.framework; sourceTree = SDKROOT; };
 		AA3C0F7567EC2E6EABC75BD7 /* SnapshotRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotRenderer.swift; sourceTree = "<group>"; };
 		BDD28F379D8CC55310F79FA8 /* ServiceManagement.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ServiceManagement.framework; path = System/Library/Frameworks/ServiceManagement.framework; sourceTree = SDKROOT; };
@@ -137,6 +139,7 @@
 				C57678C3434C306815BB6E25 /* AppWatcher.swift */,
 				F37CC9E6956D4CB86BF8B491 /* BrightnessController.swift */,
 				FB4797ECA960EA30ACC4B690 /* ClamperlEngine.swift */,
+				7BB036FF2F52B2DD2D7541F4 /* ConfigStore.swift */,
 				CED63225D908B2C045EBC6F1 /* PowerMonitor.swift */,
 				5D6601274FE12AA1E0FB9132 /* SleepController.swift */,
 				0F27C61582D1B83ED8117A90 /* UpdateChecker.swift */,
@@ -258,6 +261,7 @@
 				C1C02669CD756AAA419F5B0C /* BrightnessController.swift in Sources */,
 				2A0A6349B757CED19F95744E /* ClamperlApp.swift in Sources */,
 				3CD7B193A596B3888BDBDC01 /* ClamperlEngine.swift in Sources */,
+				59A372201277BCD31C1BC3A2 /* ConfigStore.swift in Sources */,
 				55D16DD6FD103488488316E9 /* MenuBarPopoverView.swift in Sources */,
 				9CF96F9D3A517C0F5F3BE870 /* PowerMonitor.swift in Sources */,
 				36CD88FAA53CA4E53BF09320 /* SettingsView.swift in Sources */,
@@ -316,7 +320,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -330,7 +334,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 1.0.1;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = Clamperl;
@@ -428,7 +432,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -448,7 +452,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 1.0.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

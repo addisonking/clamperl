@@ -29,6 +29,7 @@ final class ClamperlAppDelegate: NSObject, NSApplicationDelegate {
 struct ClamperlApp: App {
     @NSApplicationDelegateAdaptor(ClamperlAppDelegate.self) private var appDelegate
     @State private var engine: ClamperlEngine
+    @State private var isPopoverOpen = false
 
     init() {
         let args = CommandLine.arguments
@@ -50,17 +51,21 @@ struct ClamperlApp: App {
         MenuBarExtra {
             MenuBarPopoverView(engine: engine)
                 .onAppear {
+                    isPopoverOpen = true
                     appDelegate.onTerminate = { [engine] in
                         Task { @MainActor in engine.shutdownCleanup() }
                     }
                     appDelegate.installSignalHandlers()
                 }
+                .onDisappear {
+                    isPopoverOpen = false
+                }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 Image(systemName: engine.menuBarSymbol)
-                if let timerText = engine.menuBarTimerText {
+                if !isPopoverOpen, let timerText = engine.menuBarTimerText {
                     Text(timerText)
-                        .monospacedDigit()
+                        .font(.system(size: 12, weight: .medium).monospacedDigit())
                 }
             }
         }
