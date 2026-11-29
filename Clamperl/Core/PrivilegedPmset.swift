@@ -16,7 +16,9 @@ enum PrivilegedPmset {
     nonisolated static func allowsPasswordless(_ command: String, in listing: String) -> Bool {
         // a bare path in sudoers means "any arguments"
         let executable = String(command.split(separator: " ").first ?? "")
-        for line in listing.split(separator: "\n") {
+        // sudo can wrap long rule lists as `a, b,\` + indented continuation lines
+        let joined = listing.replacingOccurrences(of: #"\\\n\s*"#, with: " ", options: .regularExpression)
+        for line in joined.split(separator: "\n") {
             guard let range = line.range(of: "NOPASSWD:") else { continue }
             var rest = line[range.upperBound...].trimmingCharacters(in: .whitespaces)
             // drop trailing tags like `SETENV:` that can follow NOPASSWD
@@ -49,8 +51,56 @@ enum PrivilegedPmset {
         }
     }
 
+    // fixed path (ignores XDG_CONFIG_HOME) so every launch context and the restore agent agree on it
+    nonisolated static var markerDirectory: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/clamperl", isDirectory: true)
+    }
+
     nonisolated static func markerURL(_ name: String) -> URL {
-        ConfigStore.defaultDirectory.appendingPathComponent(name)
+        markerDirectory.appendingPathComponent(name)
+    }
+
+    // pmset settings survive reboots, so a login agent cleans up after a panic or power loss
+    nonisolated static var restoreAgentURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/com.addisonking.clamperl.restore-sleep.plist")
+    }
+
+    // waits out login so a running Clamperl (which recovers on its own launch) always wins
+    private nonisolated static let restoreAgentScript = """
+    dir="$1"
+    sleep 30
+    /usr/bin/pgrep -xq Clamperl && exit 0
+    for pair in disablesleep:clamshell-active lowpowermode:lowpower-active; do
+      marker="$dir/${pair#*:}"
+      [ -f "$marker" ] || continue
+      /usr/bin/sudo -n /usr/bin/pmset -a "${pair%%:*}" 0 && rm -f "$marker"
+    done
+    """
+
+    nonisolated static func installRestoreAgent() {
+        let plist: [String: Any] = [
+            "Label": "com.addisonking.clamperl.restore-sleep",
+            "ProgramArguments": ["/bin/sh", "-c", restoreAgentScript, "clamperl-restore", markerDirectory.path],
+            "RunAtLoad": true,
+        ]
+        guard let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) else {
+            return
+        }
+        if (try? Data(contentsOf: restoreAgentURL)) == data { return }
+        try? FileManager.default.createDirectory(
+            at: restoreAgentURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try? data.write(to: restoreAgentURL, options: .atomic)
+    }
+
+    nonisolated static func shellQuote(_ s: String) -> String {
+        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    nonisolated static func removeRestoreAgent() {
+        try? FileManager.default.removeItem(at: restoreAgentURL)
     }
 
     nonisolated static func writeMarker(_ url: URL) {
@@ -109,6 +159,7 @@ enum PrivilegedPmset {
         let pipe = Pipe()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
         proc.arguments = ["-n", "-l"]
+        proc.environment = ["COLUMNS": "100000", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         proc.standardOutput = pipe
         proc.standardError = FileHandle.nullDevice
         do {

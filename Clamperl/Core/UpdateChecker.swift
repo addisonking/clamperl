@@ -13,8 +13,8 @@ struct ReleaseInfo: Sendable, Equatable {
 @MainActor
 final class UpdateChecker {
     static let repo = "addisonking/clamperl"
-    // ed25519 public key; releases are signed in CI with the matching private key
-    nonisolated static let updatePublicKey = "nTMEjHkUgfcYN4woaLaoQIdOw2PtWUayy0G/pY/iFYM="
+    // ed25519 public key; the private key lives only in the maintainer's keychain (scripts/sign-release.sh)
+    nonisolated static let updatePublicKey = "Mdj9e13Z3UPat7JirFy1KA2CQyaVoXO97WKoObqUrwI="
 
     private(set) var availableRelease: ReleaseInfo?
     private(set) var isChecking = false
@@ -85,7 +85,7 @@ final class UpdateChecker {
         return key.isValidSignature(signature, for: zip)
     }
 
-    static func isNewerVersion(_ remote: String, than current: String) -> Bool {
+    nonisolated static func isNewerVersion(_ remote: String, than current: String) -> Bool {
         remote.compare(current, options: .numeric) == .orderedDescending
     }
 
@@ -117,7 +117,11 @@ final class UpdateChecker {
         if FileManager.default.fileExists(atPath: newApp.appendingPathComponent("Contents/Info.plist").path) {
             let sign = Process()
             sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-            sign.arguments = ["--force", "--deep", "--sign", "-", newApp.path]
+            sign.arguments = [
+                "--force", "--deep", "--sign", "-",
+                "--preserve-metadata=entitlements,requirements,flags,runtime",
+                newApp.path,
+            ]
             sign.standardOutput = FileHandle.nullDevice
             sign.standardError = FileHandle.nullDevice
             try sign.run()
@@ -128,6 +132,18 @@ final class UpdateChecker {
         }
 
         return newApp
+    }
+
+    // the zip signature covers Info.plist, so trust the bundled version over the unsigned release tag
+    nonisolated static func validateStagedApp(_ app: URL, bundleIdentifier: String?, currentVersion: String) throws {
+        guard let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
+              let stagedID = info["CFBundleIdentifier"] as? String,
+              let stagedVersion = info["CFBundleShortVersionString"] as? String else {
+            throw UpdateError.appMissing
+        }
+        guard stagedID == bundleIdentifier, isNewerVersion(stagedVersion, than: currentVersion) else {
+            throw UpdateError.notNewer
+        }
     }
 
     private nonisolated static func shellQuote(_ path: String) -> String {
@@ -191,8 +207,12 @@ final class UpdateChecker {
 
             let workDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("clamperl-update-\(UUID().uuidString)")
+            let bundleID = Bundle.main.bundleIdentifier
+            let current = currentVersion
             let newApp = try await Task.detached(priority: .userInitiated) {
-                try Self.unpackAndPrepareApp(fromZip: tmpZip, into: workDir)
+                let app = try Self.unpackAndPrepareApp(fromZip: tmpZip, into: workDir)
+                try Self.validateStagedApp(app, bundleIdentifier: bundleID, currentVersion: current)
+                return app
             }.value
 
             let script = Self.atomicSwapScript(
@@ -230,6 +250,7 @@ final class UpdateChecker {
         case appMissing
         case signFailed
         case badSignature
+        case notNewer
     }
 
     private struct GitHubRelease: Decodable {

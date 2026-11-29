@@ -423,6 +423,15 @@ final class ClamperlEngine {
         }
     }
 
+    func uninstallClamshellHelper() {
+        guard !isDryRun, sleepController.uninstallClamshellHelper() else { return }
+        lowPowerController.forgetActiveState()
+        stopAll(pauseAutoAwake: false)
+        lowPowerController.refreshPrivileges()
+        hasPasswordlessPmset = sleepController.hasPasswordlessPmset
+        hasPasswordlessLowPower = lowPowerController.hasPasswordlessLowPower
+    }
+
     func shutdownCleanup() {
         countdownTimer?.invalidate()
         countdownTimer = nil

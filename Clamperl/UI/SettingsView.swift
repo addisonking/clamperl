@@ -39,6 +39,10 @@ struct SettingsView: View {
                                 .frame(width: 7, height: 7)
                             Text("Enabled")
                                 .foregroundStyle(.secondary)
+                            Button("Remove…") {
+                                engine.uninstallClamshellHelper()
+                            }
+                            .controlSize(.small)
                         }
                     } else {
                         Button("Enable Helper…") {

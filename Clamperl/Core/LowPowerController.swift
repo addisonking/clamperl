@@ -27,10 +27,14 @@ final class LowPowerController {
         // read on the pmset queue so a pending background reset from restore() lands first
         let custom = PrivilegedPmset.queue.sync { Self.readCustomSettings() }
         guard Self.isOffForAllSources(custom) else { return }
-        guard PrivilegedPmset.setSync(Self.key, true) else { return }
+        // marker first so a crash right after the pmset call still gets recovered
+        PrivilegedPmset.writeMarker(Self.markerURL)
+        guard PrivilegedPmset.setSync(Self.key, true) else {
+            PrivilegedPmset.removeMarker(Self.markerURL)
+            return
+        }
 
         isActive = true
-        PrivilegedPmset.writeMarker(Self.markerURL)
         if watchdogProcess?.isRunning != true {
             watchdogProcess = PrivilegedPmset.startWatchdog(Self.key, marker: Self.markerURL)
         }
@@ -40,6 +44,11 @@ final class LowPowerController {
         guard isActive else { return }
         isActive = false
         PrivilegedPmset.resetInBackground(Self.key, marker: Self.markerURL)
+    }
+
+    /// Called after something else already reset low power as root (helper uninstall).
+    func forgetActiveState() {
+        isActive = false
     }
 
     func emergencyRestore() {

@@ -1,5 +1,8 @@
 name: Release
 
+# builds an unsigned draft release; the maintainer signs and publishes it locally with
+# scripts/sign-release.sh so the update signing key never touches GitHub
+
 on:
   workflow_dispatch:
     inputs:
@@ -9,13 +12,46 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-and-release:
+    if: github.ref == 'refs/heads/main'
     runs-on: macos-latest
+    env:
+      TAG_NAME: ${{ github.event.inputs.tag }}
+      XCODEGEN_VERSION: "2.49.0"
+      XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
+      HAS_LEGACY_KEY: ${{ secrets.CLAMPERL_UPDATE_PRIVATE_KEY != '' }}
     steps:
+      - name: Validate tag
+        run: |
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "tag must look like v1.2.3" >&2
+            exit 1
+          fi
+
+      - name: Refuse to touch a published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$(gh release view "$TAG_NAME" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" == "false" ]]; then
+            echo "$TAG_NAME is already published" >&2
+            exit 1
+          fi
+
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Check tag matches project version
+        run: |
+          grep -q "MARKETING_VERSION: \"${TAG_NAME#v}\"" project.yml || {
+            echo "project.yml MARKETING_VERSION doesn't match $TAG_NAME" >&2
+            exit 1
+          }
 
       - name: Select latest Xcode
         run: |
@@ -24,42 +60,61 @@ jobs:
           sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
           xcodebuild -version
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install pinned XcodeGen
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Generate Xcode project
         run: xcodegen generate
 
       - name: Build Clamperl (Release)
         run: |
-          TAG_NAME="${{ github.event.inputs.tag }}"
-          VERSION="${TAG_NAME#v}"
           xcodebuild \
             -project Clamperl.xcodeproj \
             -scheme Clamperl \
             -configuration Release \
             -derivedDataPath build/DerivedData \
-            MARKETING_VERSION="$VERSION" \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_REQUIRED=NO \
             build
 
-      - name: Package, sign, and checksum
-        env:
-          CLAMPERL_UPDATE_PRIVATE_KEY: ${{ secrets.CLAMPERL_UPDATE_PRIVATE_KEY }}
+      - name: Package and checksum
         run: |
           APP_PATH="build/DerivedData/Build/Products/Release/Clamperl.app"
           mkdir -p dist
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" dist/Clamperl.zip
           hdiutil create -volname "Clamperl" -srcfolder "$APP_PATH" -ov -format UDZO dist/Clamperl.dmg
-          swift scripts/sign-update.swift dist/Clamperl.zip > dist/Clamperl.zip.sig
-          shasum -a 256 dist/Clamperl.zip dist/Clamperl.dmg dist/Clamperl.zip.sig > dist/checksums.txt
+          (cd dist && shasum -a 256 Clamperl.zip Clamperl.dmg > checksums.txt)
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          tag_name: ${{ github.event.inputs.tag }}
+          subject-path: |
+            dist/Clamperl.zip
+            dist/Clamperl.dmg
+
+      # transitional: signs one last release with the old CI key so v1.1.4 installs can update.
+      # delete the repo secret after that release and this step becomes a no-op
+      - name: Sign with legacy CI key
+        env:
+          CLAMPERL_UPDATE_PRIVATE_KEY: ${{ secrets.CLAMPERL_UPDATE_PRIVATE_KEY }}
+        if: env.HAS_LEGACY_KEY == 'true'
+        run: |
+          swift scripts/sign-update.swift dist/Clamperl.zip > dist/Clamperl.zip.sig
+          (cd dist && shasum -a 256 Clamperl.zip Clamperl.dmg Clamperl.zip.sig > checksums.txt)
+
+      - name: Create draft release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          target_commitish: ${{ github.sha }}
+          draft: true
           generate_release_notes: true
+          fail_on_unmatched_files: false
           files: |
             dist/Clamperl.zip
             dist/Clamperl.zip.sig

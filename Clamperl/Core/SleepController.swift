@@ -15,10 +15,16 @@ final class SleepController {
     init() {
         hasPasswordlessPmset = Self.checkPasswordlessPmset()
         recoverStaleOverride()
+        if hasPasswordlessPmset {
+            PrivilegedPmset.installRestoreAgent()
+        }
     }
 
     func refreshPrivileges() {
         hasPasswordlessPmset = Self.checkPasswordlessPmset()
+        if hasPasswordlessPmset {
+            PrivilegedPmset.installRestoreAgent()
+        }
     }
 
     /// Idempotently acquires sleep assertions and lid-closed override.
@@ -68,10 +74,13 @@ final class SleepController {
         isHoldingAssertion = systemAssertionID != 0
 
         if allowLidClosed && hasPasswordlessPmset && !isClamshellOverrideActive {
+            // marker first so a crash right after the pmset call still gets recovered
+            PrivilegedPmset.writeMarker(Self.markerURL)
             if PrivilegedPmset.setSync(Self.disableSleepKey, true) {
                 isClamshellOverrideActive = true
-                PrivilegedPmset.writeMarker(Self.markerURL)
                 startWatchdog()
+            } else {
+                PrivilegedPmset.removeMarker(Self.markerURL)
             }
         } else if !allowLidClosed && isClamshellOverrideActive {
             Self.disableSleepInBackground()
@@ -124,7 +133,7 @@ final class SleepController {
         }
 
         let cmd = """
-        tmp=$(mktemp /tmp/clamperl-sudoers.XXXXXX) && \
+        tmp=$(mktemp /etc/sudoers.d/.clamperl.XXXXXX) && \
         printf '%s ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0\\n%s ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1\\n%s ALL=(root) NOPASSWD: /usr/bin/pmset -a lowpowermode 0\\n%s ALL=(root) NOPASSWD: /usr/bin/pmset -a lowpowermode 1\\n' '\(user)' '\(user)' '\(user)' '\(user)' > "$tmp" && \
         chmod 0440 "$tmp" && \
         visudo -cf "$tmp" && \
@@ -137,6 +146,28 @@ final class SleepController {
         var error: NSDictionary?
         NSAppleScript(source: appleScript)?.executeAndReturnError(&error)
         return error == nil
+    }
+
+    /// Restores sleep, removes the login restore agent, and deletes the sudoers rule (admin prompt).
+    func uninstallClamshellHelper() -> Bool {
+        // restore as root in the same prompt, since sudo -n stops working once the rule is gone.
+        // low power is only reset if Clamperl turned it on, so a user's own setting is left alone
+        let lowPowerMarker = PrivilegedPmset.shellQuote(PrivilegedPmset.markerURL("lowpower-active").path)
+        let cmd = "/usr/bin/pmset -a disablesleep 0 && "
+            + "{ [ ! -f \(lowPowerMarker) ] || /usr/bin/pmset -a lowpowermode 0; } && "
+            + "rm -f /etc/sudoers.d/clamperl"
+        let escaped = cmd.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        var error: NSDictionary?
+        NSAppleScript(source: "do shell script \"\(escaped)\" with administrator privileges")?.executeAndReturnError(&error)
+        guard error == nil else { return false }
+        isClamshellOverrideActive = false
+        release()
+        PrivilegedPmset.removeMarker(Self.markerURL)
+        PrivilegedPmset.removeMarker(PrivilegedPmset.markerURL("lowpower-active"))
+        PrivilegedPmset.removeRestoreAgent()
+        hasPasswordlessPmset = Self.checkPasswordlessPmset()
+        return true
     }
 
     private static func checkPasswordlessPmset() -> Bool {

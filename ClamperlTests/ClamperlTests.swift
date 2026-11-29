@@ -332,6 +332,13 @@ struct ClamperlTests {
         #expect(PrivilegedPmset.allowsPasswordless("/bin/ls", in: "    (ALL) NOPASSWD: ALL"))
         #expect(PrivilegedPmset.allowsPasswordless("/bin/ls -la", in: "    (root) NOPASSWD: /bin/ls"))
         #expect(!PrivilegedPmset.allowsPasswordless("/bin/ls", in: ""))
+
+        let wrapped = """
+            (root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1,\\
+                /usr/bin/pmset -a lowpowermode 0, /usr/bin/pmset -a lowpowermode 1
+        """
+        #expect(PrivilegedPmset.allowsPasswordless("/usr/bin/pmset -a lowpowermode 1", in: wrapped))
+        #expect(PrivilegedPmset.allowsPasswordless("/usr/bin/pmset -a disablesleep 1", in: wrapped))
     }
 
     @Test func lowBatteryCutoffSleepsAndClearsNoticeOnAC() {
@@ -689,6 +696,31 @@ struct ClamperlTests {
         engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 90, isOnACPower: true, isClamshellClosed: true, thermalState: .serious))
         #expect(!engine.isAwake)
         #expect(engine.safetyNoticeKind == .thermal)
+    }
+
+    @Test func stagedUpdateMustMatchBundleAndBeNewer() throws {
+        let fm = FileManager.default
+        let app = fm.temporaryDirectory.appendingPathComponent("clamperl-staged-\(UUID().uuidString)/Clamperl.app")
+        defer { try? fm.removeItem(at: app.deletingLastPathComponent()) }
+        try fm.createDirectory(at: app.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+
+        func writeInfo(id: String, version: String) throws {
+            let info: NSDictionary = ["CFBundleIdentifier": id, "CFBundleShortVersionString": version]
+            try info.write(to: app.appendingPathComponent("Contents/Info.plist"))
+        }
+
+        try writeInfo(id: "com.addisonking.clamperl", version: "1.2.0")
+        #expect(throws: Never.self) {
+            try UpdateChecker.validateStagedApp(app, bundleIdentifier: "com.addisonking.clamperl", currentVersion: "1.1.5")
+        }
+        // signed-but-older zip served under a newer tag is a downgrade
+        #expect(throws: (any Error).self) {
+            try UpdateChecker.validateStagedApp(app, bundleIdentifier: "com.addisonking.clamperl", currentVersion: "1.2.0")
+        }
+        try writeInfo(id: "com.example.other", version: "9.0.0")
+        #expect(throws: (any Error).self) {
+            try UpdateChecker.validateStagedApp(app, bundleIdentifier: "com.addisonking.clamperl", currentVersion: "1.1.5")
+        }
     }
 
     @Test func updateSignatureVerification() throws {
