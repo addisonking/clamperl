@@ -4,6 +4,8 @@ import SwiftUI
 private final class NonActivatingSnapshotWindow: NSWindow {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+    // render controls in their active-window look without ever taking focus
+    override var isKeyWindow: Bool { true }
 }
 
 /// Captures genuine WindowServer-composited macOS 27 Liquid Glass stills and demo frames
@@ -274,6 +276,7 @@ enum SnapshotRenderer {
                 .padding(24)
         }
         .environment(\.colorScheme, isDark ? .dark : .light)
+        .environment(\.controlActiveState, .key)
     }
 
     private static func renderPopover<V: View>(
@@ -294,6 +297,7 @@ enum SnapshotRenderer {
         let isDark = name == .darkAqua
         let wrapped = view
             .environment(\.colorScheme, isDark ? .dark : .light)
+            .environment(\.controlActiveState, .key)
         captureView(wrapped, appearance: name, styleMask: [.titled, .closable], to: url)
     }
 

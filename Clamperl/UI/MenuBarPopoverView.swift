@@ -8,10 +8,10 @@ struct MenuBarPopoverView: View {
     @State private var lastCountdown: String = ""
 
     private let timerPresets: [SessionDuration] = [.min30, .hour1, .hour2, .hour4]
+    private let swap = Animation.smooth(duration: 0.22)
 
     var body: some View {
         VStack(spacing: 0) {
-            // Clean nameless header: action label + master switch
             HStack(spacing: 8) {
                 Text("Keep Awake")
                     .font(.system(size: 13, weight: .semibold))
@@ -36,31 +36,31 @@ struct MenuBarPopoverView: View {
             Divider()
                 .padding(.horizontal, 12)
 
-            // Fixed-tree ZStack: blur + micro-scale + spring morph (zero relayout, 120Hz GPU)
+            // both rows stay in the tree; only opacity/offset animate so glass never re-renders mid-swap
             ZStack(alignment: .leading) {
                 HStack(spacing: 6) {
                     ForEach(timerPresets) { duration in
-                        DurationButton(label: duration.label) {
+                        Button {
                             engine.startManualSession(duration: duration)
+                        } label: {
+                            Text(duration.label)
+                                .monospacedDigit()
+                                .frame(maxWidth: .infinity)
                         }
+                        .buttonStyle(.glass)
                     }
                 }
                 .opacity(engine.isAwake ? 0 : 1)
-                .scaleEffect(engine.isAwake ? 0.96 : 1.0)
-                .blur(radius: engine.isAwake ? 4 : 0)
-                .offset(y: engine.isAwake ? -2 : 0)
+                .offset(y: engine.isAwake ? -3 : 0)
                 .allowsHitTesting(!engine.isAwake)
 
                 activeSessionRow
                     .opacity(engine.isAwake ? 1 : 0)
-                    .scaleEffect(engine.isAwake ? 1.0 : 0.96)
-                    .blur(radius: engine.isAwake ? 0 : 4)
-                    .offset(y: engine.isAwake ? 0 : 2)
+                    .offset(y: engine.isAwake ? 0 : 3)
                     .allowsHitTesting(engine.isAwake)
             }
             .frame(height: 26)
-            .frame(maxWidth: .infinity)
-            .animation(.spring(response: 0.34, dampingFraction: 0.88), value: engine.isAwake)
+            .animation(swap, value: engine.isAwake)
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
 
@@ -70,23 +70,23 @@ struct MenuBarPopoverView: View {
 
                 HStack(spacing: 6) {
                     Image(systemName: "pause.circle.fill")
-                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                     Text("Auto paused")
-                        .font(.system(size: 12, weight: .medium))
                         .fixedSize()
                     if let first = engine.activeApprovedApps.first {
                         Text(first.name)
-                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
                     Spacer(minLength: 4)
-                    DurationButton(label: "Resume", expands: false) {
+                    Button("Resume") {
                         engine.setMasterSwitch(true)
                     }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
                 }
+                .font(.system(size: 12))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
                 .help("Auto-awake was turned off while approved apps are open. It resumes when you plug in or reopen the app.")
@@ -98,25 +98,19 @@ struct MenuBarPopoverView: View {
 
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.orange)
                     Text(notice)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.orange)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
-                    Button {
+                    Button("Dismiss", systemImage: "xmark") {
                         engine.dismissSafetyNotice()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 18, height: 18)
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
                 }
+                .font(.system(size: 11))
+                .foregroundStyle(.orange)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
             }
@@ -124,7 +118,6 @@ struct MenuBarPopoverView: View {
             Divider()
                 .padding(.horizontal, 12)
 
-            // Native macOS menu bar footer rows
             VStack(spacing: 1) {
                 if !engine.hasPasswordlessPmset {
                     MenuActionRow(title: "Enable Lid-Closed Helper…", isHighlighted: true) {
@@ -188,88 +181,64 @@ struct MenuBarPopoverView: View {
                 Text(countdown)
                     .font(.system(size: 14, weight: .semibold).monospacedDigit())
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .contentTransition(.numericText())
-                    .animation(.spring(response: 0.3, dampingFraction: 0.86), value: countdown)
+                    .contentTransition(.numericText(countsDown: true))
+                    .animation(.smooth(duration: 0.3), value: countdown)
                 Text("left")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
                     .fixedSize()
 
                 Spacer(minLength: 4)
 
-                DurationButton(label: engine.canExtendTimer ? "+30m" : "Max", expands: false, isDisabled: !engine.canExtendTimer) {
+                Button(engine.canExtendTimer ? "+30m" : "Max") {
                     engine.extendTimer(bySeconds: 1800)
                 }
+                .monospacedDigit()
+                .buttonStyle(.glass)
+                .disabled(!engine.canExtendTimer)
                 .help(engine.canExtendTimer ? "Add 30 minutes" : "24h limit reached — turn on Keep Awake for indefinite")
             }
         case .approvedApps(let names):
             HStack(spacing: 7) {
-                Circle()
-                    .fill(engine.isInUnplugGrace ? .orange : .green)
-                    .frame(width: 7, height: 7)
-                Text("Auto")
+                appIcons(for: names)
+                Text(names.first ?? "")
                     .font(.system(size: 12.5, weight: .medium))
-                    .fixedSize()
-                if let first = names.first {
-                    Text(first)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 if names.count > 1 {
                     Text("+\(names.count - 1)")
-                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                        .font(.system(size: 12).monospacedDigit())
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(Color.primary.opacity(0.08)))
                         .fixedSize()
                 }
                 Spacer(minLength: 4)
                 if engine.isInUnplugGrace, let countdown = engine.formattedCountdown {
                     Text(countdown)
                         .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.orange)
                         .fixedSize()
-                        .contentTransition(.numericText())
+                        .contentTransition(.numericText(countsDown: true))
                 }
             }
             .help(names.joined(separator: ", "))
         }
     }
-}
 
-private struct DurationButton: View {
-    let label: String
-    var expands: Bool = true
-    var isDisabled: Bool = false
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(label)
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
-                .lineLimit(1)
-                .fixedSize(horizontal: !expands, vertical: true)
-                .frame(maxWidth: expands ? .infinity : nil)
-                .padding(.horizontal, expands ? 0 : 10)
-                .frame(height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.primary.opacity(!isDisabled && isHovered ? 0.15 : 0.08))
-                )
-                .opacity(isDisabled ? 0.4 : 1.0)
-                .contentShape(Rectangle())
+    private func appIcons(for names: [String]) -> some View {
+        let apps = engine.activeApprovedApps.filter { names.contains($0.name) }.prefix(3)
+        return HStack(spacing: -5) {
+            ForEach(Array(apps)) { app in
+                if let icon = engine.appWatcher.icon(for: app.bundleIdentifier) {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .frame(width: 18, height: 18)
+                } else {
+                    Image(systemName: "app.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                }
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
-        .animation(.easeOut(duration: 0.12), value: isHovered)
-        .onHover { isHovered = $0 }
     }
 }
 
@@ -309,7 +278,6 @@ private struct MenuActionRow: View {
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
-        .animation(.easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
     }
 }

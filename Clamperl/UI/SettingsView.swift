@@ -54,8 +54,8 @@ struct SettingsView: View {
             } footer: {
                 Text(
                     engine.hasPasswordlessPmset
-                        ? "Steps aside automatically when plugged into an external monitor and power, and restores normal sleep on stop, quit, or critical thermals."
-                        : "Enable the one-time helper so Clamperl can keep your Mac awake with the lid closed without an external monitor."
+                        ? "Steps aside on external display and power."
+                        : "One-time helper to stay awake with the lid closed."
                 )
             }
 
@@ -81,8 +81,6 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("Battery Safety")
-            } footer: {
-                Text("On battery, Clamperl ends active sessions at \(engine.lowBatteryCutoff)% so your MacBook never drains in a bag.")
             }
 
             Section("General") {
@@ -136,12 +134,6 @@ struct SettingsView: View {
                     }
                     .disabled(!engine.watchApprovedApps)
                 }
-            } footer: {
-                Text(
-                    engine.autoAwakeOnlyOnAC && engine.unplugGraceMinutes > 0
-                        ? "Automatically keeps your Mac awake whenever any enabled app below is open. Stays awake for \(engine.unplugGraceMinutes) min after unplugging so you can move your Mac and open the lid without ending the session."
-                        : "Automatically keeps your Mac awake whenever any enabled app below is open."
-                )
             }
 
             Section {
