@@ -227,6 +227,113 @@ struct ClamperlTests {
         #expect(!engine.isDimmed)
     }
 
+    @Test func lowPowerModeEngagesOnlyWhenLidClosed() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: false))
+
+        // Open lid -> never touches low power mode
+        engine.startManualSession(duration: .hour1)
+        #expect(!engine.isLowPower)
+
+        // Lid closes -> low power on alongside dimming
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: true))
+        #expect(engine.isLowPower)
+        #expect(engine.isDimmed)
+
+        // Lid opens -> restored
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: false))
+        #expect(!engine.isLowPower)
+
+        // Turning the setting off mid-session while closed -> restored, dimming untouched
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: true))
+        #expect(engine.isLowPower)
+        engine.lowPowerOnLidClose = false
+        #expect(!engine.isLowPower)
+        #expect(engine.isDimmed)
+        engine.lowPowerOnLidClose = true
+        #expect(engine.isLowPower)
+
+        // Session ends -> restored
+        engine.stopAll()
+        #expect(!engine.isLowPower)
+    }
+
+    @Test func lowPowerModeIsIndependentOfDimmingAndNeedsHelper() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.smartDimming = false
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true, isClamshellClosed: true))
+        engine.startManualSession(duration: .indefinite)
+        #expect(!engine.isDimmed)
+        #expect(engine.isLowPower)
+        engine.stopAll()
+
+        // Old helper without the lowpowermode sudoers lines -> stays off
+        engine.setHasPasswordlessLowPowerForTesting(false)
+        engine.startManualSession(duration: .indefinite)
+        #expect(engine.isAwake)
+        #expect(!engine.isLowPower)
+    }
+
+    @Test func lowPowerModeStepsAsideForNativeClamshellAndSafetyCutoffs() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.lowBatteryCutoff = 20
+        engine.applyPowerSnapshot(
+            PowerSnapshot(batteryPercent: 100, isOnACPower: true, hasExternalDisplay: true, isClamshellClosed: true)
+        )
+        engine.startManualSession(duration: .hour2)
+        #expect(engine.isAwake)
+        #expect(!engine.isLowPower)
+
+        // Undocked on battery with lid still closed -> takes over
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 60, isOnACPower: false, isClamshellClosed: true))
+        #expect(engine.isLowPower)
+
+        // Battery cutoff -> session stops and low power is restored
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 15, isOnACPower: false, isClamshellClosed: true))
+        #expect(!engine.isAwake)
+        #expect(!engine.isLowPower)
+    }
+
+    @Test func lowPowerOnlyTakenWhenOffForEverySource() {
+        let off = """
+        Battery Power:
+         Sleep On Power Button 1
+         lowpowermode         0
+         standby              1
+        AC Power:
+         Sleep On Power Button 1
+         lowpowermode         0
+        """
+        #expect(LowPowerController.isOffForAllSources(off))
+
+        // User runs low power on battery -> leave it alone
+        let batteryOn = off.replacingOccurrences(of: "lowpowermode         0\n standby", with: "lowpowermode         1\n standby")
+        #expect(!LowPowerController.isOffForAllSources(batteryOn))
+
+        // Key missing (unsupported hardware / renamed key) -> don't guess
+        #expect(!LowPowerController.isOffForAllSources("AC Power:\n sleep 0\n"))
+        #expect(!LowPowerController.isOffForAllSources(""))
+    }
+
+    @Test func sudoProbeRequiresNopasswdRule() {
+        let listing = """
+        User me may run the following commands on host:
+            (ALL) ALL
+            (root) NOPASSWD: /usr/bin/pmset -a disablesleep 1
+            (root) NOPASSWD: /usr/bin/pmset -a disablesleep 0
+            (root) NOPASSWD: /usr/bin/pmset -b lowpowermode 1, /usr/bin/pmset -a lowpowermode 0
+            (root) NOPASSWD: SETENV: /usr/bin/pmset -g
+        """
+        #expect(PrivilegedPmset.allowsPasswordless("/usr/bin/pmset -a disablesleep 1", in: listing))
+        #expect(PrivilegedPmset.allowsPasswordless("/usr/bin/pmset -a lowpowermode 0", in: listing))
+        #expect(PrivilegedPmset.allowsPasswordless("/usr/bin/pmset -g", in: listing))
+        // `(ALL) ALL` needs a password, and `-b` isn't `-a`
+        #expect(!PrivilegedPmset.allowsPasswordless("/usr/bin/pmset -a lowpowermode 1", in: listing))
+        #expect(PrivilegedPmset.allowsPasswordless("/bin/ls", in: "    (ALL) NOPASSWD: ALL"))
+        #expect(PrivilegedPmset.allowsPasswordless("/bin/ls -la", in: "    (root) NOPASSWD: /bin/ls"))
+        #expect(!PrivilegedPmset.allowsPasswordless("/bin/ls", in: ""))
+    }
+
     @Test func lowBatteryCutoffSleepsAndClearsNoticeOnAC() {
         let engine = ClamperlEngine(dryRun: true)
         engine.lowBatteryCutoff = 20
@@ -322,6 +429,7 @@ struct ClamperlTests {
         var custom = initial
         custom.lowBatteryCutoff = 35
         custom.autoAwakeOnlyOnAC = true
+        custom.lowPowerOnLidClose = false
         custom.approvedApps = [
             ApprovedApp(bundleIdentifier: "com.t3tools.t3code", name: "T3 Code", isEnabled: true),
         ]
@@ -356,6 +464,7 @@ struct ClamperlTests {
         #expect(loaded.autoAwakeOnlyOnAC == true)
         #expect(loaded.lowBatteryCutoff == 25)
         #expect(loaded.unplugGraceMinutes == 5)
+        #expect(loaded.lowPowerOnLidClose == true)
         #expect(loaded.approvedApps.count == 1)
     }
 

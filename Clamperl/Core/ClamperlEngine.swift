@@ -62,6 +62,7 @@ final class ClamperlEngine {
     let powerMonitor = PowerMonitor()
     let sleepController = SleepController()
     let brightnessController = BrightnessController()
+    let lowPowerController = LowPowerController()
     let appWatcher = AppWatcher()
     let updateChecker = UpdateChecker()
     let configStore: ConfigStore
@@ -75,7 +76,9 @@ final class ClamperlEngine {
     private(set) var approvedApps: [ApprovedApp] = []
     private(set) var activeApprovedApps: [ApprovedApp] = []
     private(set) var isDimmed = false
+    private(set) var isLowPower = false
     private(set) var hasPasswordlessPmset = false
+    private(set) var hasPasswordlessLowPower = false
 
     // Observable side-effect trackers for deterministic unit testing without touching real hardware
     private(set) var simulatedSleepNowCount = 0
@@ -120,6 +123,12 @@ final class ClamperlEngine {
         }
     }
     var smartDimming: Bool {
+        didSet {
+            persistConfig()
+            reevaluate()
+        }
+    }
+    var lowPowerOnLidClose: Bool {
         didSet {
             persistConfig()
             reevaluate()
@@ -178,10 +187,12 @@ final class ClamperlEngine {
             autoAwakeOnlyOnAC = false
             unplugGraceMinutes = 5
             smartDimming = true
+            lowPowerOnLidClose = true
             lowBatteryCutoff = 20
             sleepAtLowBattery = true
             launchAtLogin = false
             hasPasswordlessPmset = true
+            hasPasswordlessLowPower = true
             isInitialized = true
             if demoMode {
                 configureDemoState()
@@ -194,6 +205,7 @@ final class ClamperlEngine {
         autoAwakeOnlyOnAC = config.autoAwakeOnlyOnAC
         unplugGraceMinutes = max(0, min(30, config.unplugGraceMinutes))
         smartDimming = config.smartDimming
+        lowPowerOnLidClose = config.lowPowerOnLidClose
         lowBatteryCutoff = max(10, min(50, config.lowBatteryCutoff))
         sleepAtLowBattery = config.sleepAtLowBattery
         launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -201,6 +213,7 @@ final class ClamperlEngine {
         appWatcher.setApprovedApps(config.approvedApps)
         approvedApps = appWatcher.approvedApps
         hasPasswordlessPmset = sleepController.hasPasswordlessPmset
+        hasPasswordlessLowPower = lowPowerController.hasPasswordlessLowPower
         isInitialized = true
 
         powerMonitor.onChange = { [weak self] previous, next in
@@ -237,6 +250,7 @@ final class ClamperlEngine {
                 autoAwakeOnlyOnAC: autoAwakeOnlyOnAC,
                 unplugGraceMinutes: unplugGraceMinutes,
                 smartDimming: smartDimming,
+                lowPowerOnLidClose: lowPowerOnLidClose,
                 lowBatteryCutoff: lowBatteryCutoff,
                 sleepAtLowBattery: sleepAtLowBattery,
                 approvedApps: approvedApps
@@ -360,11 +374,13 @@ final class ClamperlEngine {
         remainingSeconds = nil
         isInUnplugGrace = false
         isDimmed = false
+        isLowPower = false
         isUsingLidClosedOverride = false
 
         if !isDryRun {
             sleepController.release()
             brightnessController.restore()
+            lowPowerController.restore()
         }
     }
 
@@ -400,7 +416,9 @@ final class ClamperlEngine {
     func installClamshellHelper() {
         if SleepController.installClamshellHelperPrompt() {
             sleepController.refreshPrivileges()
+            lowPowerController.refreshPrivileges()
             hasPasswordlessPmset = sleepController.hasPasswordlessPmset
+            hasPasswordlessLowPower = lowPowerController.hasPasswordlessLowPower
             reevaluate()
         }
     }
@@ -412,6 +430,7 @@ final class ClamperlEngine {
             powerMonitor.stop()
             appWatcher.stop()
             brightnessController.restore()
+            lowPowerController.emergencyRestore()
             sleepController.emergencyRestore()
         }
     }
@@ -438,6 +457,10 @@ final class ClamperlEngine {
 
     func setHasPasswordlessPmsetForTesting(_ value: Bool) {
         hasPasswordlessPmset = value
+    }
+
+    func setHasPasswordlessLowPowerForTesting(_ value: Bool) {
+        hasPasswordlessLowPower = value
     }
 
     func expireTimerForTesting() {
@@ -534,8 +557,10 @@ final class ClamperlEngine {
                 if !isDryRun {
                     sleepController.release()
                     brightnessController.restore()
+                    lowPowerController.restore()
                 }
                 isDimmed = false
+                isLowPower = false
                 isUsingLidClosedOverride = false
             }
             trigger = .inactive
@@ -574,6 +599,22 @@ final class ClamperlEngine {
             } else {
                 isDimmed = false
             }
+        }
+
+        // Low Power Mode rides along with the same lid-closed condition
+        let shouldLowPower = lowPowerOnLidClose && hasPasswordlessLowPower && power.isClamshellClosed && !inNativeClamshell
+        if shouldLowPower && !isLowPower {
+            if !isDryRun {
+                lowPowerController.engage()
+                isLowPower = lowPowerController.isActive
+            } else {
+                isLowPower = true
+            }
+        } else if !shouldLowPower && isLowPower {
+            if !isDryRun {
+                lowPowerController.restore()
+            }
+            isLowPower = false
         }
     }
 

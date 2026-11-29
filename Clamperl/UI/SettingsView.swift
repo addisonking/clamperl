@@ -49,6 +49,17 @@ struct SettingsView: View {
                 }
 
                 Toggle("Dim display & keyboard on lid close", isOn: $engine.smartDimming)
+
+                if engine.hasPasswordlessLowPower {
+                    Toggle("Low Power Mode on lid close", isOn: $engine.lowPowerOnLidClose)
+                } else {
+                    LabeledContent("Low Power Mode on lid close") {
+                        Button(engine.hasPasswordlessPmset ? "Update Helper…" : "Enable Helper…") {
+                            engine.installClamshellHelper()
+                        }
+                        .controlSize(.small)
+                    }
+                }
             } header: {
                 Text("Clamshell")
             } footer: {
