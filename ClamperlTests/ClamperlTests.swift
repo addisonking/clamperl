@@ -341,6 +341,33 @@ struct ClamperlTests {
         #expect(PrivilegedPmset.allowsPasswordless("/usr/bin/pmset -a disablesleep 1", in: wrapped))
     }
 
+    @Test func staleRecoverySkipsMarkersOwnedByAnotherLiveInstance() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clamperl-owner-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // stand-in for the menu bar app: any process with our name
+        let fakeApp = dir.appendingPathComponent(ProcessInfo.processInfo.processName)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: fakeApp)
+        let other = Process()
+        other.executableURL = fakeApp
+        other.arguments = ["30"]
+        try other.run()
+        defer { other.terminate() }
+
+        let marker = dir.appendingPathComponent("clamshell-active")
+        try "\(other.processIdentifier)\n".write(to: marker, atomically: true, encoding: .utf8)
+        #expect(PrivilegedPmset.markerOwner(marker) == other.processIdentifier)
+        #expect(PrivilegedPmset.isLiveClamperl(other.processIdentifier))
+
+        // ourselves, unrelated processes, and dead pids are all fair game for recovery
+        #expect(!PrivilegedPmset.isLiveClamperl(getpid()))
+        #expect(!PrivilegedPmset.isLiveClamperl(1))
+        other.terminate()
+        other.waitUntilExit()
+        #expect(!PrivilegedPmset.isLiveClamperl(other.processIdentifier))
+    }
+
     @Test func lowBatteryCutoffSleepsAndClearsNoticeOnAC() {
         let engine = ClamperlEngine(dryRun: true)
         engine.lowBatteryCutoff = 20

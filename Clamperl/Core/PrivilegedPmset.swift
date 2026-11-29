@@ -113,11 +113,27 @@ enum PrivilegedPmset {
     }
 
     /// Resets `key` to 0 if a previous run left its marker behind (crash, force quit).
+    /// Leaves it alone while another Clamperl still owns it, since every engine (tests, snapshot renders,
+    /// a second dev build) runs this on init and would otherwise yank the lid override out from under the menu bar app.
     nonisolated static func recoverStale(_ key: String, marker: URL) {
         guard FileManager.default.fileExists(atPath: marker.path) else { return }
+        if let owner = markerOwner(marker), isLiveClamperl(owner) { return }
         if setSync(key, false) {
             removeMarker(marker)
         }
+    }
+
+    nonisolated static func markerOwner(_ url: URL) -> pid_t? {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        return pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    // name check too, so a pid reused after a crash or reboot doesn't block recovery
+    nonisolated static func isLiveClamperl(_ pid: pid_t) -> Bool {
+        guard pid > 0, pid != getpid(), kill(pid, 0) == 0 else { return false }
+        var name = [CChar](repeating: 0, count: 256)
+        guard proc_name(pid, &name, UInt32(name.count)) > 0 else { return false }
+        return String(cString: name) == ProcessInfo.processInfo.processName
     }
 
     /// Spawns a shell that waits for this process to die, then resets `key` if we still own the marker.
