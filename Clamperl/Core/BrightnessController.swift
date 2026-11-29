@@ -20,6 +20,12 @@ final class BrightnessController {
     private var savedKeyboardBrightness: Float?
     private(set) var isDimmed = false
 
+    // auto-brightness starts pulling the panel down as the lid closes, before the clamshell event lands,
+    // so the level to restore comes from a few seconds of open-lid readings rather than the one at close
+    private var recentDisplayLevels: [(at: Date, value: Float)] = []
+    private var sampleTimer: Timer?
+    nonisolated static let sampleWindow: TimeInterval = 5
+
     var hasPendingRestore: Bool {
         savedDisplayBrightness != nil || savedKeyboardBrightness != nil
     }
@@ -52,7 +58,8 @@ final class BrightnessController {
 
         if let displayID = builtinDisplayID(),
            let current = currentDisplayBrightness(displayID: displayID) {
-            savedDisplayBrightness = current
+            savedDisplayBrightness = Self.levelToRestore(current: current, recent: recentDisplayLevels, now: Date())
+            recentDisplayLevels.removeAll()
             if setDisplayBrightnessFn?(displayID, min(max(displayTarget, 0), 1)) == 0 {
                 dimmedAny = true
             }
@@ -82,6 +89,41 @@ final class BrightnessController {
         }
 
         isDimmed = hasPendingRestore
+    }
+
+    /// Samples the display once a second while a dim could happen, so `dimForPowerSaving` has pre-close levels.
+    func setSampling(_ active: Bool) {
+        guard active else {
+            sampleTimer?.invalidate()
+            sampleTimer = nil
+            recentDisplayLevels.removeAll()
+            return
+        }
+        guard sampleTimer == nil else { return }
+        sampleDisplay()
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.sampleDisplay() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        sampleTimer = timer
+    }
+
+    /// Highest of the current reading and the open-lid readings from the last `sampleWindow` seconds.
+    nonisolated static func levelToRestore(current: Float, recent: [(at: Date, value: Float)], now: Date) -> Float {
+        recent
+            .filter { now.timeIntervalSince($0.at) <= sampleWindow }
+            .map(\.value)
+            .reduce(current, max)
+    }
+
+    private func sampleDisplay() {
+        // while dimmed (or waiting on a restore) the panel reads our 0, not the user's level
+        guard !isDimmed, !hasPendingRestore,
+              let displayID = builtinDisplayID(),
+              let value = currentDisplayBrightness(displayID: displayID) else { return }
+        let now = Date()
+        recentDisplayLevels.removeAll { now.timeIntervalSince($0.at) > Self.sampleWindow }
+        recentDisplayLevels.append((at: now, value: value))
     }
 
     private func builtinDisplayID() -> CGDirectDisplayID? {
