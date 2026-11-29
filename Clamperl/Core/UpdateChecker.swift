@@ -1,9 +1,11 @@
 import AppKit
+import CryptoKit
 import Foundation
 
 struct ReleaseInfo: Sendable, Equatable {
     let version: String
     let downloadURL: URL
+    let signatureURL: URL
     let releaseURL: URL
 }
 
@@ -11,6 +13,8 @@ struct ReleaseInfo: Sendable, Equatable {
 @MainActor
 final class UpdateChecker {
     static let repo = "addisonking/clamperl"
+    // ed25519 public key; releases are signed in CI with the matching private key
+    nonisolated static let updatePublicKey = "nTMEjHkUgfcYN4woaLaoQIdOw2PtWUayy0G/pY/iFYM="
 
     private(set) var availableRelease: ReleaseInfo?
     private(set) var isChecking = false
@@ -63,11 +67,22 @@ final class UpdateChecker {
         let remoteVersion = payload.tagName.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
         guard isNewerVersion(remoteVersion, than: currentVersion),
               let asset = payload.assets.first(where: { $0.name.hasSuffix(".zip") }),
+              let sigAsset = payload.assets.first(where: { $0.name == asset.name + ".sig" }),
               let downloadURL = URL(string: asset.browserDownloadUrl),
+              let signatureURL = URL(string: sigAsset.browserDownloadUrl),
               let releaseURL = URL(string: payload.htmlUrl) else {
             return nil
         }
-        return ReleaseInfo(version: remoteVersion, downloadURL: downloadURL, releaseURL: releaseURL)
+        return ReleaseInfo(version: remoteVersion, downloadURL: downloadURL, signatureURL: signatureURL, releaseURL: releaseURL)
+    }
+
+    nonisolated static func isValidSignature(_ signatureBase64: String, for zip: Data, publicKey: String = updatePublicKey) -> Bool {
+        guard let keyData = Data(base64Encoded: publicKey),
+              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: keyData),
+              let signature = Data(base64Encoded: signatureBase64.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return false
+        }
+        return key.isValidSignature(signature, for: zip)
     }
 
     static func isNewerVersion(_ remote: String, than current: String) -> Bool {
@@ -167,6 +182,13 @@ final class UpdateChecker {
                 throw UpdateError.downloadFailed
             }
 
+            let (sigData, sigResponse) = try await URLSession.shared.data(from: release.signatureURL)
+            guard (sigResponse as? HTTPURLResponse)?.statusCode == 200,
+                  let sig = String(data: sigData, encoding: .utf8),
+                  Self.isValidSignature(sig, for: try Data(contentsOf: tmpZip)) else {
+                throw UpdateError.badSignature
+            }
+
             let workDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("clamperl-update-\(UUID().uuidString)")
             let newApp = try await Task.detached(priority: .userInitiated) {
@@ -185,6 +207,9 @@ final class UpdateChecker {
             try updater.run()
 
             NSApplication.shared.terminate(nil)
+        } catch UpdateError.badSignature {
+            statusMessage = "Update signature invalid"
+            isUpdating = false
         } catch {
             statusMessage = "Update failed"
             isUpdating = false
@@ -204,6 +229,7 @@ final class UpdateChecker {
         case unpackFailed
         case appMissing
         case signFailed
+        case badSignature
     }
 
     private struct GitHubRelease: Decodable {

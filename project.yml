@@ -10,8 +10,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     MACOSX_DEPLOYMENT_TARGET: "27.0"
-    MARKETING_VERSION: "1.1.3"
-    CURRENT_PROJECT_VERSION: "7"
+    MARKETING_VERSION: "1.1.4"
+    CURRENT_PROJECT_VERSION: "8"
     PRODUCT_NAME: Clamperl
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -64,3 +64,12 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Clamperl.app/Contents/MacOS/Clamperl"
         BUNDLE_LOADER: "$(TEST_HOST)"
+
+schemes:
+  Clamperl:
+    build:
+      targets:
+        Clamperl: all
+    test:
+      targets:
+        - ClamperlTests

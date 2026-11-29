@@ -123,6 +123,7 @@ enum SnapshotRenderer {
             ReleaseInfo(
                 version: "1.2.0",
                 downloadURL: URL(string: "https://example.com/Clamperl.zip")!,
+                signatureURL: URL(string: "https://example.com/Clamperl.zip.sig")!,
                 releaseURL: URL(string: "https://example.com/release")!
             )
         )
@@ -158,6 +159,7 @@ enum SnapshotRenderer {
             ReleaseInfo(
                 version: "1.2.0",
                 downloadURL: URL(string: "https://example.com/Clamperl.zip")!,
+                signatureURL: URL(string: "https://example.com/Clamperl.zip.sig")!,
                 releaseURL: URL(string: "https://example.com/release")!
             )
         )

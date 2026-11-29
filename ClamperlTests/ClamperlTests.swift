@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import Clamperl
@@ -384,6 +385,10 @@ struct ClamperlTests {
             {
               "name": "Clamperl.zip",
               "browser_download_url": "https://github.com/addisonking/clamperl/releases/download/v1.1.0/Clamperl.zip"
+            },
+            {
+              "name": "Clamperl.zip.sig",
+              "browser_download_url": "https://github.com/addisonking/clamperl/releases/download/v1.1.0/Clamperl.zip.sig"
             }
           ]
         }
@@ -392,6 +397,13 @@ struct ClamperlTests {
         let newer = UpdateChecker.parseRelease(from: json, currentVersion: "1.0.0")
         #expect(newer?.version == "1.1.0")
         #expect(newer?.downloadURL.lastPathComponent == "Clamperl.zip")
+        #expect(newer?.signatureURL.lastPathComponent == "Clamperl.zip.sig")
+
+        // unsigned releases are never offered
+        let unsigned = String(data: json, encoding: .utf8)!
+            .replacingOccurrences(of: "\"Clamperl.zip.sig\"", with: "\"other.txt\"")
+            .data(using: .utf8)!
+        #expect(UpdateChecker.parseRelease(from: unsigned, currentVersion: "1.0.0") == nil)
 
         // Same or older version should not offer an update
         #expect(UpdateChecker.parseRelease(from: json, currentVersion: "1.1.0") == nil)
@@ -568,5 +580,17 @@ struct ClamperlTests {
         engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 90, isOnACPower: true, isClamshellClosed: true, thermalState: .serious))
         #expect(!engine.isAwake)
         #expect(engine.safetyNoticeKind == .thermal)
+    }
+
+    @Test func updateSignatureVerification() throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let pub = key.publicKey.rawRepresentation.base64EncodedString()
+        let zip = Data("clamperl release".utf8)
+        let sig = try key.signature(for: zip).base64EncodedString()
+
+        #expect(UpdateChecker.isValidSignature(sig + "\n", for: zip, publicKey: pub))
+        #expect(!UpdateChecker.isValidSignature(sig, for: Data("tampered".utf8), publicKey: pub))
+        #expect(!UpdateChecker.isValidSignature(sig, for: zip))
+        #expect(!UpdateChecker.isValidSignature("garbage", for: zip, publicKey: pub))
     }
 }
