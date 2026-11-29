@@ -14,7 +14,7 @@ final class BrightnessController {
 
     private var getDisplayBrightnessFn: GetBrightnessFn?
     private var setDisplayBrightnessFn: SetBrightnessFn?
-    private var keyboardClient: AnyObject?
+    private var keyboardClient: KeyboardBrightnessClientProtocol?
 
     private var savedDisplayBrightness: Float?
     private var savedKeyboardBrightness: Float?
@@ -39,7 +39,8 @@ final class BrightnessController {
             let candidate = cls.init()
             if candidate.responds(to: #selector(KeyboardBrightnessClientProtocol.brightnessForKeyboard(_:))),
                candidate.responds(to: #selector(KeyboardBrightnessClientProtocol.setBrightness(_:forKeyboard:))) {
-                keyboardClient = candidate
+                // the class never declares conformance, so `as?` always fails; the responds checks above make this safe
+                keyboardClient = unsafeBitCast(candidate, to: KeyboardBrightnessClientProtocol.self)
             }
         }
     }
@@ -100,13 +101,13 @@ final class BrightnessController {
     }
 
     private func currentKeyboardBrightness() -> Float? {
-        guard let client = keyboardClient as? KeyboardBrightnessClientProtocol else { return nil }
+        guard let client = keyboardClient else { return nil }
         let value = client.brightnessForKeyboard(1)
         return value.isFinite && value >= 0 ? value : nil
     }
 
     private func setKeyboardBrightness(_ value: Float) {
-        guard let client = keyboardClient as? KeyboardBrightnessClientProtocol else { return }
+        guard let client = keyboardClient else { return }
         _ = client.setBrightness(value, forKeyboard: 1)
     }
 }
