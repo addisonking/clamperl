@@ -379,6 +379,7 @@ final class ClamperlEngine {
 
         if !isDryRun {
             sleepController.release()
+            brightnessController.setSampling(false)
             brightnessController.restore()
             lowPowerController.restore()
         }
@@ -565,6 +566,7 @@ final class ClamperlEngine {
             if trigger.isActive {
                 if !isDryRun {
                     sleepController.release()
+                    brightnessController.setSampling(false)
                     brightnessController.restore()
                     lowPowerController.restore()
                 }
@@ -594,6 +596,9 @@ final class ClamperlEngine {
 
         // Smart power saving: ONLY dim built-in screen & keyboard when lid is closed without an external display
         let shouldDim = smartDimming && power.isClamshellClosed && !inNativeClamshell
+        if !isDryRun {
+            brightnessController.setSampling(smartDimming && !inNativeClamshell)
+        }
         if shouldDim && !isDimmed {
             if !isDryRun {
                 brightnessController.dimForPowerSaving(displayTarget: 0.0, keyboardTarget: 0.0)

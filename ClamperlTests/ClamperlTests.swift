@@ -227,6 +227,24 @@ struct ClamperlTests {
         #expect(!engine.isDimmed)
     }
 
+    @Test func restoredBrightnessIgnoresAutoDimUnderClosingLid() {
+        let now = Date()
+        // measured: panel sat at 0.98, auto-brightness pulled it to 0.91 while the lid closed
+        let recent: [(at: Date, value: Float)] = [
+            (now.addingTimeInterval(-3), 0.98),
+            (now.addingTimeInterval(-2), 0.98),
+            (now.addingTimeInterval(-1), 0.95),
+        ]
+        #expect(BrightnessController.levelToRestore(current: 0.91, recent: recent, now: now) == 0.98)
+
+        // nothing sampled (session started with the lid already shut) -> the reading at close
+        #expect(BrightnessController.levelToRestore(current: 0.91, recent: [], now: now) == 0.91)
+
+        // readings older than the window don't count, so an old brighter level isn't resurrected
+        let stale: [(at: Date, value: Float)] = [(now.addingTimeInterval(-BrightnessController.sampleWindow - 1), 0.98)]
+        #expect(BrightnessController.levelToRestore(current: 0.5, recent: stale, now: now) == 0.5)
+    }
+
     @Test func lowPowerModeEngagesOnlyWhenLidClosed() {
         let engine = ClamperlEngine(dryRun: true)
         engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: false))
