@@ -36,8 +36,13 @@ final class PowerMonitor {
     var onChange: ((PowerSnapshot, PowerSnapshot) -> Void)?
 
     private var powerSourceRunLoopSource: CFRunLoopSource?
+    private var clamshellNotifyPort: IONotificationPortRef?
+    private var clamshellNotifier: io_object_t = 0
     private var pollTimer: Timer?
     private var observers: [NSObjectProtocol] = []
+
+    // kIOPMMessageClamshellStateChange, a function-style macro Swift can't import
+    private nonisolated static let clamshellStateChangeMessage: UInt32 = 0xE003_4100
 
     func start() {
         stop()
@@ -52,6 +57,8 @@ final class PowerMonitor {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
             powerSourceRunLoopSource = source
         }
+
+        startClamshellNotifications()
 
         observers.append(
             NotificationCenter.default.addObserver(
@@ -73,7 +80,7 @@ final class PowerMonitor {
             }
         )
 
-        // Lightweight poll for clamshell & Thunderbolt port changes (IOKit has no single unified notification)
+        // Lightweight poll for Thunderbolt port changes, and a backstop if a clamshell notification is ever missed
         let timer = Timer(timeInterval: 3.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
@@ -85,6 +92,14 @@ final class PowerMonitor {
         if let source = powerSourceRunLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .defaultMode)
             powerSourceRunLoopSource = nil
+        }
+        if clamshellNotifier != 0 {
+            IOObjectRelease(clamshellNotifier)
+            clamshellNotifier = 0
+        }
+        if let port = clamshellNotifyPort {
+            IONotificationPortDestroy(port)
+            clamshellNotifyPort = nil
         }
         pollTimer?.invalidate()
         pollTimer = nil
@@ -114,6 +129,35 @@ final class PowerMonitor {
         if next != previous {
             onChange?(previous, next)
         }
+    }
+
+    // reacts to the lid right away instead of waiting up to 3s for the poll (screen sat black on lid open)
+    private func startClamshellNotifications() {
+        let rootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard rootDomain != 0 else { return }
+        defer { IOObjectRelease(rootDomain) }
+        guard let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+
+        var notifier: io_object_t = 0
+        let status = IOServiceAddInterestNotification(
+            port,
+            rootDomain,
+            kIOGeneralInterest,
+            { ctx, _, messageType, _ in
+                guard let ctx, messageType == PowerMonitor.clamshellStateChangeMessage else { return }
+                let monitor = Unmanaged<PowerMonitor>.fromOpaque(ctx).takeUnretainedValue()
+                Task { @MainActor in monitor.refresh() }
+            },
+            Unmanaged.passUnretained(self).toOpaque(),
+            &notifier
+        )
+        guard status == KERN_SUCCESS else {
+            IONotificationPortDestroy(port)
+            return
+        }
+        CFRunLoopAddSource(CFRunLoopGetMain(), IONotificationPortGetRunLoopSource(port).takeUnretainedValue(), .defaultMode)
+        clamshellNotifyPort = port
+        clamshellNotifier = notifier
     }
 
     private static func readBatteryInfo() -> (percent: Int, hasBattery: Bool, isOnAC: Bool, isCharging: Bool) {
