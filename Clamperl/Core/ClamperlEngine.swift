@@ -157,7 +157,7 @@ final class ClamperlEngine {
     private var manualEndDate: Date?
     private var unplugGraceEndDate: Date?
     private var isManualSession = false
-    private var isAutoAwakePaused = false
+    private(set) var isAutoAwakePaused = false
     private var countdownTimer: Timer?
     private var isDemoMode = false
     private var isDryRun = false
@@ -245,6 +245,11 @@ final class ClamperlEngine {
     }
 
     var isAwake: Bool { trigger.isActive }
+
+    // paused by the user while an approved app could otherwise keep the mac awake right now
+    var isAutoAwakePausedForApps: Bool {
+        isAutoAwakePaused && !isAwake && canAutoAwakeForApps
+    }
 
     var canExtendTimer: Bool {
         isManualSession && manualEndDate != nil && (remainingSeconds ?? 0) < Self.maxManualDurationSeconds
@@ -460,6 +465,10 @@ final class ClamperlEngine {
 
         if next.isOnACPower {
             clearUnplugGrace()
+            // plugging in is a fresh "go" signal for AC-only auto-awake, so drop any stale pause
+            if !previous.isOnACPower && autoAwakeOnlyOnAC {
+                isAutoAwakePaused = false
+            }
         } else if previous.isOnACPower && autoAwakeOnlyOnAC && wasApprovedAppsActive && !isManualSession && unplugGraceMinutes > 0 {
             startUnplugGrace()
         }

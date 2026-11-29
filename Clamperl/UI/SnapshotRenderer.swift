@@ -42,6 +42,21 @@ enum SnapshotRenderer {
             appearance: .darkAqua,
             to: outDir.appendingPathComponent("popover-auto-dark.png")
         )
+        let pausedEngine = ClamperlEngine(dryRun: true)
+        pausedEngine.applyActiveApprovedApps([
+            ApprovedApp(bundleIdentifier: "com.t3tools.t3code", name: "T3 Code (Nightly)", isEnabled: true),
+        ])
+        pausedEngine.setMasterSwitch(false)
+        renderPopover(
+            view: MenuBarPopoverView(engine: pausedEngine),
+            appearance: .darkAqua,
+            to: outDir.appendingPathComponent("popover-paused-dark.png")
+        )
+        renderPopover(
+            view: MenuBarPopoverView(engine: pausedEngine),
+            appearance: .aqua,
+            to: outDir.appendingPathComponent("popover-paused-light.png")
+        )
         renderPopover(
             view: MenuBarPopoverView(engine: idleEngine),
             appearance: .aqua,

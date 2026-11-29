@@ -64,6 +64,34 @@ struct MenuBarPopoverView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
 
+            if engine.isAutoAwakePausedForApps {
+                Divider()
+                    .padding(.horizontal, 12)
+
+                HStack(spacing: 6) {
+                    Image(systemName: "pause.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Text("Auto paused")
+                        .font(.system(size: 12, weight: .medium))
+                        .fixedSize()
+                    if let first = engine.activeApprovedApps.first {
+                        Text(first.name)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Spacer(minLength: 4)
+                    DurationButton(label: "Resume", expands: false) {
+                        engine.setMasterSwitch(true)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .help("Auto-awake was turned off while approved apps are open. It resumes when you plug in or reopen the app.")
+            }
+
             if let notice = engine.safetyNotice {
                 Divider()
                     .padding(.horizontal, 12)

@@ -105,6 +105,30 @@ struct ClamperlTests {
         #expect(!engine.isInUnplugGrace)
     }
 
+    @Test func pluggingInResumesPausedACOnlyAutoAwake() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.autoAwakeOnlyOnAC = true
+        engine.unplugGraceMinutes = 0
+        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
+
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
+        engine.applyActiveApprovedApps([app])
+        #expect(engine.isAwake)
+
+        // Switched off while the app keeps running -> paused
+        engine.setMasterSwitch(false)
+        #expect(!engine.isAwake)
+        #expect(engine.isAutoAwakePausedForApps)
+
+        // Unplug, then plug back in -> auto-awake resumes even though the app never quit
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
+        #expect(!engine.isAwake)
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
+        #expect(engine.isAwake)
+        #expect(!engine.isAutoAwakePausedForApps)
+        #expect(engine.trigger == .approvedApps(["Agent"]))
+    }
+
     @Test func unplugGraceKeepsSessionAwakeAcrossLidOpenAndExpiresCleanly() {
         let engine = ClamperlEngine(dryRun: true)
         engine.autoAwakeOnlyOnAC = true
