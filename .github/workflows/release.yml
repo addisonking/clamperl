@@ -23,7 +23,6 @@ jobs:
       TAG_NAME: ${{ github.event.inputs.tag }}
       XCODEGEN_VERSION: "2.49.0"
       XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
-      HAS_LEGACY_KEY: ${{ secrets.CLAMPERL_UPDATE_PRIVATE_KEY != '' }}
     steps:
       - name: Validate tag
         run: |
@@ -97,16 +96,6 @@ jobs:
             dist/Clamperl.zip
             dist/Clamperl.dmg
 
-      # transitional: signs one last release with the old CI key so v1.1.4 installs can update.
-      # delete the repo secret after that release and this step becomes a no-op
-      - name: Sign with legacy CI key
-        env:
-          CLAMPERL_UPDATE_PRIVATE_KEY: ${{ secrets.CLAMPERL_UPDATE_PRIVATE_KEY }}
-        if: env.HAS_LEGACY_KEY == 'true'
-        run: |
-          swift scripts/sign-update.swift dist/Clamperl.zip > dist/Clamperl.zip.sig
-          (cd dist && shasum -a 256 Clamperl.zip Clamperl.dmg Clamperl.zip.sig > checksums.txt)
-
       - name: Create draft release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
@@ -114,9 +103,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           draft: true
           generate_release_notes: true
-          fail_on_unmatched_files: false
           files: |
             dist/Clamperl.zip
-            dist/Clamperl.zip.sig
             dist/Clamperl.dmg
             dist/checksums.txt
