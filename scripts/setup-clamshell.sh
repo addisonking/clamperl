@@ -1,8 +1,9 @@
 #!/usr/bin/env zsh
 set -euo pipefail
 
-# Grants the current user passwordless access ONLY to `pmset -a disablesleep 0|1`
-# so Clamperl can safely keep your MacBook awake with the lid closed and always restore it.
+# Grants the current user passwordless access ONLY to `pmset -a disablesleep 0|1` and
+# `pmset -a lowpowermode 0|1` so Clamperl can safely keep your MacBook awake with the lid
+# closed, save power while it's shut, and always restore both.
 SUDOERS_FILE="/etc/sudoers.d/clamperl"
 USER_NAME="${SUDO_USER:-$USER}"
 
@@ -11,6 +12,8 @@ TMP_FILE=$(mktemp)
 cat > "$TMP_FILE" <<EOF
 $USER_NAME ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0
 $USER_NAME ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1
+$USER_NAME ALL=(root) NOPASSWD: /usr/bin/pmset -a lowpowermode 0
+$USER_NAME ALL=(root) NOPASSWD: /usr/bin/pmset -a lowpowermode 1
 EOF
 
 visudo -cf "$TMP_FILE"

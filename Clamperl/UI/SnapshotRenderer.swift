@@ -154,6 +154,7 @@ enum SnapshotRenderer {
         // 5. Settings > Power tab with long update status message + install button
         let settingsPowerEngine = ClamperlEngine(dryRun: true)
         settingsPowerEngine.setHasPasswordlessPmsetForTesting(false)
+        settingsPowerEngine.setHasPasswordlessLowPowerForTesting(false)
         settingsPowerEngine.updateChecker.setStatusMessageForTesting("Move Clamperl to /Applications to update")
         settingsPowerEngine.updateChecker.setAvailableReleaseForTesting(
             ReleaseInfo(
@@ -167,6 +168,15 @@ enum SnapshotRenderer {
             view: SettingsView(engine: settingsPowerEngine, initialTab: .power),
             appearance: .darkAqua,
             to: outDir.appendingPathComponent("edge-settings-power-status.png")
+        )
+
+        // 6. Settings > Power with an older helper that predates the lowpowermode rules
+        let oldHelperEngine = ClamperlEngine(dryRun: true)
+        oldHelperEngine.setHasPasswordlessLowPowerForTesting(false)
+        renderWindow(
+            view: SettingsView(engine: oldHelperEngine, initialTab: .power),
+            appearance: .darkAqua,
+            to: outDir.appendingPathComponent("edge-settings-old-helper.png")
         )
     }
 

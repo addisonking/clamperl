@@ -5,6 +5,7 @@ struct ClamperlConfig: Codable, Equatable, Sendable {
     var autoAwakeOnlyOnAC: Bool = false
     var unplugGraceMinutes: Int = 5
     var smartDimming: Bool = true
+    var lowPowerOnLidClose: Bool = true
     var lowBatteryCutoff: Int = 20
     var sleepAtLowBattery: Bool = true
     var approvedApps: [ApprovedApp] = []
@@ -14,6 +15,7 @@ struct ClamperlConfig: Codable, Equatable, Sendable {
         autoAwakeOnlyOnAC: Bool = false,
         unplugGraceMinutes: Int = 5,
         smartDimming: Bool = true,
+        lowPowerOnLidClose: Bool = true,
         lowBatteryCutoff: Int = 20,
         sleepAtLowBattery: Bool = true,
         approvedApps: [ApprovedApp] = []
@@ -22,6 +24,7 @@ struct ClamperlConfig: Codable, Equatable, Sendable {
         self.autoAwakeOnlyOnAC = autoAwakeOnlyOnAC
         self.unplugGraceMinutes = unplugGraceMinutes
         self.smartDimming = smartDimming
+        self.lowPowerOnLidClose = lowPowerOnLidClose
         self.lowBatteryCutoff = lowBatteryCutoff
         self.sleepAtLowBattery = sleepAtLowBattery
         self.approvedApps = approvedApps
@@ -33,6 +36,7 @@ struct ClamperlConfig: Codable, Equatable, Sendable {
         autoAwakeOnlyOnAC = try c.decodeIfPresent(Bool.self, forKey: .autoAwakeOnlyOnAC) ?? false
         unplugGraceMinutes = try c.decodeIfPresent(Int.self, forKey: .unplugGraceMinutes) ?? 5
         smartDimming = try c.decodeIfPresent(Bool.self, forKey: .smartDimming) ?? true
+        lowPowerOnLidClose = try c.decodeIfPresent(Bool.self, forKey: .lowPowerOnLidClose) ?? true
         lowBatteryCutoff = try c.decodeIfPresent(Int.self, forKey: .lowBatteryCutoff) ?? 20
         sleepAtLowBattery = try c.decodeIfPresent(Bool.self, forKey: .sleepAtLowBattery) ?? true
         approvedApps = try c.decodeIfPresent([ApprovedApp].self, forKey: .approvedApps) ?? []
@@ -44,6 +48,7 @@ struct ClamperlConfig: Codable, Equatable, Sendable {
             autoAwakeOnlyOnAC: autoAwakeOnlyOnAC,
             unplugGraceMinutes: max(0, min(30, unplugGraceMinutes)),
             smartDimming: smartDimming,
+            lowPowerOnLidClose: lowPowerOnLidClose,
             lowBatteryCutoff: max(10, min(50, lowBatteryCutoff)),
             sleepAtLowBattery: sleepAtLowBattery,
             approvedApps: ApprovedApp.sanitized(approvedApps)

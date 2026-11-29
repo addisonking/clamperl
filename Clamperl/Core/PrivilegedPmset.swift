@@ -1,0 +1,138 @@
+import Foundation
+
+/// Shared plumbing for the narrow `sudo -n pmset -a <key> 0|1` calls the clamshell helper allows,
+/// plus marker files + a watchdog so a crash never leaves a setting stuck.
+enum PrivilegedPmset {
+    nonisolated static let queue = DispatchQueue(label: "com.addisonking.clamperl.pmset", qos: .userInitiated)
+
+    /// Checks the NOPASSWD rules without mutating anything. `sudo -l <cmd>` alone isn't enough:
+    /// it succeeds for any admin via `(ALL) ALL` even though running it would need a password.
+    nonisolated static func canSet(_ key: String) -> Bool {
+        let listing = sudoListing()
+        return allowsPasswordless("/usr/bin/pmset -a \(key) 0", in: listing)
+            && allowsPasswordless("/usr/bin/pmset -a \(key) 1", in: listing)
+    }
+
+    nonisolated static func allowsPasswordless(_ command: String, in listing: String) -> Bool {
+        // a bare path in sudoers means "any arguments"
+        let executable = String(command.split(separator: " ").first ?? "")
+        for line in listing.split(separator: "\n") {
+            guard let range = line.range(of: "NOPASSWD:") else { continue }
+            var rest = line[range.upperBound...].trimmingCharacters(in: .whitespaces)
+            // drop trailing tags like `SETENV:` that can follow NOPASSWD
+            while let colon = rest.firstIndex(of: ":"),
+                  rest[..<colon].allSatisfy({ $0.isUppercase || $0 == "_" }),
+                  !rest[..<colon].isEmpty {
+                rest = rest[rest.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            }
+            let commands = rest.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            if commands.contains(command) || commands.contains(executable) || commands.contains("ALL") {
+                return true
+            }
+        }
+        return false
+    }
+
+    nonisolated static func set(_ key: String, _ enabled: Bool) -> Bool {
+        sudo(["/usr/bin/pmset", "-a", key, enabled ? "1" : "0"])
+    }
+
+    nonisolated static func setSync(_ key: String, _ enabled: Bool) -> Bool {
+        queue.sync { set(key, enabled) }
+    }
+
+    nonisolated static func resetInBackground(_ key: String, marker: URL) {
+        queue.async {
+            if set(key, false) {
+                removeMarker(marker)
+            }
+        }
+    }
+
+    nonisolated static func markerURL(_ name: String) -> URL {
+        ConfigStore.defaultDirectory.appendingPathComponent(name)
+    }
+
+    nonisolated static func writeMarker(_ url: URL) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? "\(ProcessInfo.processInfo.processIdentifier)\n".write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    nonisolated static func removeMarker(_ url: URL) {
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Resets `key` to 0 if a previous run left its marker behind (crash, force quit).
+    nonisolated static func recoverStale(_ key: String, marker: URL) {
+        guard FileManager.default.fileExists(atPath: marker.path) else { return }
+        if setSync(key, false) {
+            removeMarker(marker)
+        }
+    }
+
+    /// Spawns a shell that waits for this process to die, then resets `key` if we still own the marker.
+    nonisolated static func startWatchdog(_ key: String, marker: URL) -> Process? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = [
+            "-c",
+            watchdogScript,
+            "clamperl-watchdog",
+            marker.path,
+            "\(ProcessInfo.processInfo.processIdentifier)",
+            key,
+        ]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            return proc
+        } catch {
+            return nil
+        }
+    }
+
+    private nonisolated static let watchdogScript = """
+    marker="$1"
+    owner="$2"
+    key="$3"
+    while kill -0 "$owner" 2>/dev/null; do sleep 2; done
+    if [ "$(cat "$marker" 2>/dev/null)" = "$owner" ]; then
+      if /usr/bin/sudo -n /usr/bin/pmset -a "$key" 0; then
+        rm -f "$marker"
+      fi
+    fi
+    """
+
+    private nonisolated static func sudoListing() -> String {
+        let proc = Process()
+        let pipe = Pipe()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+        proc.arguments = ["-n", "-l"]
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+        } catch {
+            return ""
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        return proc.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : ""
+    }
+
+    private nonisolated static func sudo(_ args: [String]) -> Bool {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+        proc.arguments = ["-n"] + args
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            return proc.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+}
