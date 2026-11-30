@@ -84,6 +84,7 @@ final class ConfigStore {
                let decoded = try? JSONDecoder().decode(ClamperlConfig.self, from: data) {
                 return decoded.sanitized()
             }
+            ClamperlLog.app.error("config unreadable, using defaults")
             // Existing file is unreadable or malformed; return defaults without clobbering user's file
             return ClamperlConfig()
         }
@@ -100,7 +101,14 @@ final class ConfigStore {
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(config) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        guard let data = try? encoder.encode(config) else {
+            ClamperlLog.app.error("config encode failed")
+            return
+        }
+        do {
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            ClamperlLog.app.error("config save failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 }

@@ -61,6 +61,7 @@ final class MCPSocketServer: Sendable {
     init?(handler: MCPServer, path: String = MCPSocket.path) {
         if let existing = MCPSocket.connect(to: path) {
             close(existing)
+            ClamperlLog.mcp.notice("socket already served by another instance")
             return nil
         }
         try? FileManager.default.createDirectory(
@@ -70,9 +71,13 @@ final class MCPSocketServer: Sendable {
         unlink(path)
 
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { return nil }
+        guard fd >= 0 else {
+            ClamperlLog.mcp.error("socket() failed: \(errno, privacy: .public)")
+            return nil
+        }
         let bound = MCPSocket.withAddress(path) { addr, len in bind(fd, addr, len) == 0 } ?? false
         guard bound, chmod(path, 0o600) == 0, listen(fd, 8) == 0 else {
+            ClamperlLog.mcp.error("socket bind/listen failed: \(errno, privacy: .public)")
             close(fd)
             return nil
         }
@@ -80,6 +85,7 @@ final class MCPSocketServer: Sendable {
         self.path = path
         self.fd = fd
         self.handler = handler
+        ClamperlLog.mcp.info("serving \(path, privacy: .public)")
         Thread.detachNewThread { [self] in acceptLoop() }
     }
 
@@ -92,11 +98,17 @@ final class MCPSocketServer: Sendable {
             let client = accept(fd, nil, nil)
             if client < 0 {
                 if errno == EINTR { continue }
+                ClamperlLog.mcp.error("accept failed: \(errno, privacy: .public)")
                 return
             }
+            ClamperlLog.mcp.debug("mcp client connected")
             MCPSocket.noSigPipe(client)
             Thread.detachNewThread { [self] in serve(client) }
         }
+    }
+
+    deinit {
+        close(fd)
     }
 
     private func serve(_ client: Int32) {

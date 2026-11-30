@@ -45,6 +45,7 @@ final class UpdateChecker {
                 return
             }
             guard code == 200 else {
+                ClamperlLog.update.error("latest release check returned \(code, privacy: .public)")
                 if userInitiated { statusMessage = "Couldn't check" }
                 return
             }
@@ -56,6 +57,7 @@ final class UpdateChecker {
                 if userInitiated { statusMessage = "Up to date" }
             }
         } catch {
+            ClamperlLog.update.error("update check failed: \(error.localizedDescription, privacy: .public)")
             if userInitiated { statusMessage = "Offline" }
         }
     }
@@ -228,9 +230,11 @@ final class UpdateChecker {
 
             NSApplication.shared.terminate(nil)
         } catch UpdateError.badSignature {
+            ClamperlLog.update.error("update signature invalid")
             statusMessage = "Update signature invalid"
             isUpdating = false
         } catch {
+            ClamperlLog.update.error("update install failed: \(error.localizedDescription, privacy: .public)")
             statusMessage = "Update failed"
             isUpdating = false
         }

@@ -75,7 +75,22 @@ struct ClamperlApp: App {
         }
 
         let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        var crashRecovery: CrashRecovery?
+        if !isTesting {
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
+            crashRecovery = CrashReporter.install(in: AuditLog.defaultDirectory, version: version)
+        }
         let created = ClamperlEngine(demoMode: isTesting)
+        if let crashRecovery {
+            created.audit.record(
+                .crashRecovered,
+                detail: crashRecovery.detail,
+                version: crashRecovery.previousVersion,
+                files: crashRecovery.files,
+                count: crashRecovery.files.count
+            )
+            ClamperlLog.crash.fault("previous run: \(crashRecovery.detail, privacy: .public)")
+        }
         let mcp = isTesting ? nil : MCPSocketServer(
             handler: MCPServer(engine: created, version: created.updateChecker.currentVersion)
         )

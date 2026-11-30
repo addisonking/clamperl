@@ -211,6 +211,13 @@ enum SnapshotRenderer {
             appearance: .darkAqua,
             to: outDir.appendingPathComponent("edge-settings-old-helper.png")
         )
+
+        // 7. Settings > Logs, reads whatever CLAMPERL_LOG_DIR points at
+        renderWindow(
+            view: SettingsView(engine: ClamperlEngine(dryRun: true), initialTab: .logs),
+            appearance: .darkAqua,
+            to: outDir.appendingPathComponent("edge-settings-logs.png")
+        )
     }
 
     /// Drives the live MenuBarPopoverView through every state transition and dumps numbered PNG frames

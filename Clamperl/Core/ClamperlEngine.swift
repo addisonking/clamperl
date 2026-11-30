@@ -85,6 +85,7 @@ final class ClamperlEngine {
     let appWatcher = AppWatcher()
     let updateChecker = UpdateChecker()
     let configStore: ConfigStore
+    let audit: AuditLog
 
     // Session state
     private(set) var trigger: AwakeTrigger = .inactive
@@ -193,16 +194,20 @@ final class ClamperlEngine {
     private var isDemoMode = false
     private var isDryRun = false
     private var isInitialized = false
+    private var hasShutDown = false
+    private var lastAuditSample = Date.distantPast
 
     init(
         demoMode: Bool = false,
         dryRun: Bool = false,
-        configStore: ConfigStore = ConfigStore()
+        configStore: ConfigStore = ConfigStore(),
+        audit: AuditLog? = nil
     ) {
         let dry = demoMode || dryRun
         self.isDemoMode = demoMode
         self.isDryRun = dry
         self.configStore = configStore
+        self.audit = audit ?? AuditLog(enabled: !dry)
 
         if dry {
             watchApprovedApps = true
@@ -255,13 +260,21 @@ final class ClamperlEngine {
             self?.persistConfig()
         }
 
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
+        self.audit.record(.appStart, trigger: trigger.auditKind, awake: false, version: version)
+        ClamperlLog.app.notice("Clamperl \(version, privacy: .public) started")
+
         powerMonitor.start()
-        appWatcher.start()
         power = powerMonitor.snapshot
+        appWatcher.start()
         activeApprovedApps = appWatcher.activeApprovedApps
+        recordAuditSample(force: true)
         reevaluate()
         brightnessController.lidStateChanged(closed: power.isClamshellClosed, justOpened: false)
 
+        powerMonitor.onPoll = { [weak self] _ in
+            self?.recordAuditSample()
+        }
         Task { await updateChecker.checkForUpdates() }
     }
 
@@ -328,6 +341,13 @@ final class ClamperlEngine {
         unplugGraceEndDate = nil
         isInUnplugGrace = false
         safetyNoticeKind = nil
+        audit.record(
+            .sessionStart,
+            sec: duration == .indefinite ? nil : duration.rawValue,
+            trigger: trigger.auditKind,
+            detail: duration.label
+        )
+        ClamperlLog.holds.info("manual session \(duration.label, privacy: .public)")
 
         if duration == .indefinite {
             manualEndDate = nil
@@ -353,6 +373,7 @@ final class ClamperlEngine {
         manualEndDate = clampedEnd
         let clampedLeft = min(Double(Self.maxManualDurationSeconds), max(1, clampedEnd.timeIntervalSince(now).rounded(.up)))
         remainingSeconds = Int(clampedLeft)
+        audit.record(.sessionExtend, sec: seconds, detail: "+\(seconds)s", awake: isAwake)
         if !isDryRun {
             startCountdownTimer()
         }
@@ -375,20 +396,33 @@ final class ClamperlEngine {
     // the toggle's off: ends the user's session and pauses auto-awake, but agents keep their holds
     private func stopUserSession() {
         guard !holds.isEmpty else {
-            stopAll()
+            stopAll(because: "user")
             return
         }
         isAutoAwakePaused = !activeApprovedApps.isEmpty
         clearUnplugGrace()
         if isManualSession {
-            endManualSession()
+            endManualSession(by: "user")
         } else {
             syncHoldCountdown()
             reevaluate()
         }
     }
 
-    func stopAll(pauseAutoAwake: Bool = true) {
+    func stopAll(pauseAutoAwake: Bool = true, because: String = "user") {
+        if !holds.isEmpty {
+            audit.record(
+                .holdClear,
+                holds: 0,
+                trigger: trigger.auditKind,
+                detail: because,
+                ids: holds.map(\.id),
+                count: holds.count
+            )
+        }
+        if isManualSession {
+            audit.record(.sessionEnd, sec: remainingSeconds, detail: because)
+        }
         isManualSession = false
         holds = []
         if pauseAutoAwake {
@@ -400,12 +434,16 @@ final class ClamperlEngine {
         countdownTimer = nil
 
         // Update all observable UI state together BEFORE any I/O so no intermediate frame can flash
-        trigger = .inactive
+        updateTrigger(.inactive, detail: because)
+        if isDimmed { audit.record(.dimming, detail: "off", dimmed: false) }
+        if isLowPower { audit.record(.lowPower, detail: "off", lowPower: false) }
+        if unplugGraceEndDate != nil || isInUnplugGrace { audit.record(.graceEnd, detail: because) }
         remainingSeconds = nil
         isInUnplugGrace = false
         isDimmed = false
         isLowPower = false
-        isUsingLidClosedOverride = false
+        setLidOverride(false)
+        ClamperlLog.holds.notice("stopped everything (\(because, privacy: .public))")
 
         if !isDryRun {
             sleepController.release()
@@ -416,8 +454,9 @@ final class ClamperlEngine {
     }
 
     // ends a timed/indefinite session but leaves approved-app auto-awake running
-    func endManualSession() {
+    func endManualSession(by reason: String = "user") {
         guard isManualSession else { return }
+        audit.record(.sessionEnd, sec: remainingSeconds, detail: reason, awake: isAwake)
         isManualSession = false
         manualEndDate = nil
         remainingSeconds = nil
@@ -432,32 +471,47 @@ final class ClamperlEngine {
     /// Adds a hold, or with `id` resets an existing hold's expiry. nil if `id` is unknown or there are too many holds.
     @discardableResult
     func hold(id: String? = nil, reason: String, seconds: Int) -> AwakeHold? {
-        let expiresAt = Date().addingTimeInterval(TimeInterval(max(1, min(seconds, Self.maxManualDurationSeconds))))
+        let ttl = max(1, min(seconds, Self.maxManualDurationSeconds))
+        let expiresAt = Date().addingTimeInterval(TimeInterval(ttl))
         let reason = String(reason.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
         let hold: AwakeHold
         if let id {
-            guard let idx = holds.firstIndex(where: { $0.id == id }) else { return nil }
+            guard let idx = holds.firstIndex(where: { $0.id == id }) else {
+                ClamperlLog.holds.notice("hold \(id, privacy: .public) not found to extend")
+                return nil
+            }
             holds[idx].expiresAt = expiresAt
             if !reason.isEmpty { holds[idx].reason = reason }
             hold = holds[idx]
+            audit.record(.holdExtend, id: hold.id, reason: hold.reason, sec: ttl, holds: holds.count)
         } else {
-            guard holds.count < Self.maxHolds else { return nil }
+            guard holds.count < Self.maxHolds else {
+                ClamperlLog.holds.error("hold rejected: \(Self.maxHolds, privacy: .public) active")
+                return nil
+            }
             hold = AwakeHold(
                 id: String(UUID().uuidString.prefix(8)).lowercased(),
                 reason: reason.isEmpty ? "Agent" : reason,
                 expiresAt: expiresAt
             )
             holds.append(hold)
+            audit.record(.holdOpen, id: hold.id, reason: hold.reason, sec: ttl, holds: holds.count)
         }
+        ClamperlLog.holds.info("hold \(hold.id, privacy: .public) \(ttl, privacy: .public)s, \(self.holds.count, privacy: .public) active")
         syncHoldCountdown()
         reevaluate()
         return holds.first { $0.id == hold.id }
     }
 
     @discardableResult
-    func releaseHold(id: String) -> Bool {
-        guard let idx = holds.firstIndex(where: { $0.id == id }) else { return false }
+    func releaseHold(id: String, by actor: String = "agent") -> Bool {
+        guard let idx = holds.firstIndex(where: { $0.id == id }) else {
+            ClamperlLog.holds.notice("hold \(id, privacy: .public) not found to release")
+            return false
+        }
         holds.remove(at: idx)
+        audit.record(.holdRelease, id: id, holds: holds.count, detail: actor)
+        ClamperlLog.holds.info("released hold \(id, privacy: .public) by \(actor, privacy: .public)")
         syncHoldCountdown()
         reevaluate()
         return true
@@ -465,7 +519,7 @@ final class ClamperlEngine {
 
     func releaseHoldFromMenu(id: String) {
         recordUserEnded([id])
-        releaseHold(id: id)
+        releaseHold(id: id, by: "user")
     }
 
     private func recordUserEnded(_ ids: [String]) {
@@ -480,9 +534,17 @@ final class ClamperlEngine {
 
     private func pruneExpiredHolds() {
         let now = Date()
+        let expired = holds.filter { $0.expiresAt <= now }
+        guard !expired.isEmpty else { return }
         let live = holds.filter { $0.expiresAt > now }
-        guard live.count != holds.count else { return }
         holds = live
+        audit.record(
+            .holdExpire,
+            holds: live.count,
+            ids: expired.map(\.id),
+            count: expired.count
+        )
+        ClamperlLog.holds.info("\(expired.count, privacy: .public) hold(s) expired, \(live.count, privacy: .public) left")
         syncHoldCountdown()
         reevaluate()
     }
@@ -538,7 +600,9 @@ final class ClamperlEngine {
     }
 
     func installClamshellHelper() {
-        if SleepController.installClamshellHelperPrompt() {
+        let installed = SleepController.installClamshellHelperPrompt()
+        audit.record(.helper, detail: installed ? "installed" : "installFailed")
+        if installed {
             sleepController.refreshPrivileges()
             lowPowerController.refreshPrivileges()
             hasPasswordlessPmset = sleepController.hasPasswordlessPmset
@@ -549,14 +613,17 @@ final class ClamperlEngine {
 
     func uninstallClamshellHelper() {
         guard !isDryRun, sleepController.uninstallClamshellHelper() else { return }
+        audit.record(.helper, detail: "removed")
         lowPowerController.forgetActiveState()
-        stopAll(pauseAutoAwake: false)
+        stopAll(pauseAutoAwake: false, because: "helperUninstall")
         lowPowerController.refreshPrivileges()
         hasPasswordlessPmset = sleepController.hasPasswordlessPmset
         hasPasswordlessLowPower = lowPowerController.hasPasswordlessLowPower
     }
 
     func shutdownCleanup() {
+        guard !hasShutDown else { return }
+        hasShutDown = true
         countdownTimer?.invalidate()
         countdownTimer = nil
         if !isDryRun {
@@ -565,6 +632,11 @@ final class ClamperlEngine {
             brightnessController.restore()
             lowPowerController.emergencyRestore()
             sleepController.emergencyRestore()
+        }
+        audit.record(.appStop, holds: holds.count, trigger: trigger.auditKind, detail: "quit", awake: isAwake)
+        audit.flushSync()
+        if !isDryRun {
+            CrashReporter.markCleanExit()
         }
     }
 
@@ -616,11 +688,97 @@ final class ClamperlEngine {
 
     // MARK: - Core Safety & Power Rules
 
+    private func recordAuditSample(force: Bool = false) {
+        guard audit.isEnabled else { return }
+        let now = Date()
+        guard force || AuditLog.shouldSample(now: now, lastSample: lastAuditSample, awake: isAwake) else { return }
+        lastAuditSample = now
+        let power = power
+        audit.record(
+            .sample,
+            holds: holds.count,
+            trigger: trigger.auditKind,
+            battery: power.hasBattery ? power.batteryPercent : nil,
+            ac: power.isOnACPower,
+            charging: power.isCharging,
+            lid: power.isClamshellClosed,
+            thermal: power.thermalState.label,
+            dock: power.isThunderboltDocked,
+            display: power.hasExternalDisplay,
+            watts: power.adapterWatts,
+            dimmed: isDimmed,
+            lowPower: isLowPower,
+            awake: isAwake
+        )
+    }
+
+    private func updateTrigger(_ next: AwakeTrigger, detail: String? = nil) {
+        let previous = trigger
+        guard previous != next else { return }
+        trigger = next
+
+        let event: AuditEvent.Name = next.isActive
+            ? (previous.isActive ? .awakeChange : .awakeStart)
+            : .awakeStop
+        audit.record(
+            event,
+            holds: holds.count,
+            trigger: next.isActive ? next.auditKind : previous.auditKind,
+            detail: detail ?? (next.isActive ? next.badgeText : previous.badgeText),
+            battery: power.hasBattery ? power.batteryPercent : nil,
+            ac: power.isOnACPower,
+            lid: power.isClamshellClosed,
+            thermal: power.thermalState.label,
+            dimmed: isDimmed,
+            lowPower: isLowPower,
+            awake: next.isActive
+        )
+        ClamperlLog.holds.info(
+            "awake \(next.isActive, privacy: .public) via \(next.auditKind, privacy: .public)"
+        )
+    }
+
+    private func setLidOverride(_ next: Bool) {
+        guard next != isUsingLidClosedOverride else { return }
+        isUsingLidClosedOverride = next
+        audit.record(.lidOverride, detail: next ? "on" : "off", awake: isAwake)
+        ClamperlLog.sleep.info("lid-closed override \(next ? "on" : "off", privacy: .public)")
+    }
+
     private func handlePowerTransition(from previous: PowerSnapshot, to next: PowerSnapshot) {
         // whether apps were keeping it awake, even if a hold or session was the one shown
         let wereAppsKeepingAwake = watchApprovedApps && !activeApprovedApps.isEmpty && !isAutoAwakePaused
 
         power = next
+        audit.record(
+            .powerChange,
+            holds: holds.count,
+            trigger: trigger.auditKind,
+            battery: next.hasBattery ? next.batteryPercent : nil,
+            ac: next.isOnACPower,
+            charging: next.isCharging,
+            lid: next.isClamshellClosed,
+            thermal: next.thermalState.label,
+            dock: next.isThunderboltDocked,
+            display: next.hasExternalDisplay,
+            watts: next.adapterWatts,
+            dimmed: isDimmed,
+            lowPower: isLowPower,
+            awake: isAwake
+        )
+
+        if previous.isOnACPower != next.isOnACPower {
+            ClamperlLog.power.info("power source \(next.isOnACPower ? "AC" : "battery", privacy: .public)")
+        }
+        if previous.batteryPercent != next.batteryPercent {
+            ClamperlLog.power.debug("battery \(next.batteryPercent, privacy: .public)%")
+        }
+        if previous.isClamshellClosed != next.isClamshellClosed {
+            ClamperlLog.power.info("lid \(next.isClamshellClosed ? "closed" : "open", privacy: .public)")
+        }
+        if previous.thermalState != next.thermalState {
+            ClamperlLog.power.notice("thermal \(next.thermalState.label, privacy: .public)")
+        }
 
         if next.isOnACPower {
             clearUnplugGrace()
@@ -641,6 +799,12 @@ final class ClamperlEngine {
 
     private func reevaluate() {
         guard !isDemoMode else { return }
+        let previousTrigger = trigger
+        defer {
+            if trigger != previousTrigger {
+                recordAuditSample(force: true)
+            }
+        }
 
         if activeApprovedApps.isEmpty {
             isAutoAwakePaused = false
@@ -659,9 +823,19 @@ final class ClamperlEngine {
             let wasActive = isAwake
             let wantsToWake = isManualSession || !holds.isEmpty || (!isAutoAwakePaused && canAutoAwakeForApps)
             if wasActive || wantsToWake {
-                stopAll(pauseAutoAwake: false)
+                audit.record(
+                    .safetyCutoff,
+                    holds: holds.count,
+                    trigger: trigger.auditKind,
+                    detail: "lowBattery",
+                    battery: power.batteryPercent,
+                    awake: wasActive
+                )
+                ClamperlLog.holds.error("low battery cutoff at \(self.power.batteryPercent, privacy: .public)%")
+                stopAll(pauseAutoAwake: false, because: "lowBattery")
                 safetyNoticeKind = .lowBattery(power.batteryPercent)
                 if wasActive && sleepAtLowBattery {
+                    audit.record(.safetySleep, detail: "lowBattery", battery: power.batteryPercent)
                     if isDryRun {
                         simulatedSleepNowCount += 1
                     } else {
@@ -676,7 +850,16 @@ final class ClamperlEngine {
         if power.isThermallyCritical && power.isClamshellClosed {
             let wantsToWake = isManualSession || !holds.isEmpty || (!isAutoAwakePaused && canAutoAwakeForApps)
             if isAwake || wantsToWake {
-                stopAll(pauseAutoAwake: false)
+                audit.record(
+                    .safetyCutoff,
+                    holds: holds.count,
+                    trigger: trigger.auditKind,
+                    detail: "thermal",
+                    thermal: power.thermalState.label,
+                    awake: isAwake
+                )
+                ClamperlLog.holds.error("thermal cutoff at \(self.power.thermalState.label, privacy: .public)")
+                stopAll(pauseAutoAwake: false, because: "thermal")
                 safetyNoticeKind = .thermal
             }
             return
@@ -702,21 +885,23 @@ final class ClamperlEngine {
                     brightnessController.restore()
                     lowPowerController.restore()
                 }
+                if isDimmed { audit.record(.dimming, detail: "off", dimmed: false) }
+                if isLowPower { audit.record(.lowPower, detail: "off", lowPower: false) }
                 isDimmed = false
                 isLowPower = false
-                isUsingLidClosedOverride = false
+                setLidOverride(false)
             }
-            trigger = .inactive
+            updateTrigger(.inactive)
             return
         }
 
         safetyNoticeKind = nil
-        trigger = desiredTrigger
+        updateTrigger(desiredTrigger)
 
         // When docked to an external monitor + AC, macOS native clamshell handles lid-closed automatically.
         // Step aside from pmset disablesleep and lid-dimming until unplugged from the monitor.
         let inNativeClamshell = power.isOnACPower && power.hasExternalDisplay
-        isUsingLidClosedOverride = !inNativeClamshell
+        setLidOverride(!inNativeClamshell)
 
         if !isDryRun {
             sleepController.engage(
@@ -728,6 +913,7 @@ final class ClamperlEngine {
 
         // Smart power saving: ONLY dim built-in screen & keyboard when lid is closed without an external display
         let shouldDim = smartDimming && power.isClamshellClosed && !inNativeClamshell
+        let wasDimmed = isDimmed
         if !isDryRun {
             brightnessController.setSampling(smartDimming && !inNativeClamshell)
         }
@@ -746,9 +932,13 @@ final class ClamperlEngine {
                 isDimmed = false
             }
         }
+        if isDimmed != wasDimmed {
+            audit.record(.dimming, detail: isDimmed ? "on" : "off", lid: power.isClamshellClosed, dimmed: isDimmed)
+        }
 
         // Low Power Mode rides along with the same lid-closed condition
         let shouldLowPower = lowPowerOnLidClose && hasPasswordlessLowPower && power.isClamshellClosed && !inNativeClamshell
+        let wasLowPower = isLowPower
         if shouldLowPower && !isLowPower {
             if !isDryRun {
                 lowPowerController.engage()
@@ -762,6 +952,9 @@ final class ClamperlEngine {
             }
             isLowPower = false
         }
+        if isLowPower != wasLowPower {
+            audit.record(.lowPower, detail: isLowPower ? "on" : "off", lid: power.isClamshellClosed, lowPower: isLowPower)
+        }
     }
 
     private func startUnplugGrace() {
@@ -770,6 +963,8 @@ final class ClamperlEngine {
         unplugGraceEndDate = Date().addingTimeInterval(TimeInterval(seconds))
         isInUnplugGrace = true
         remainingSeconds = seconds
+        audit.record(.graceStart, sec: seconds, trigger: trigger.auditKind, awake: isAwake)
+        ClamperlLog.power.info("unplug grace started for \(seconds, privacy: .public)s")
         if !isDryRun {
             startCountdownTimer()
         }
@@ -777,6 +972,7 @@ final class ClamperlEngine {
 
     private func clearUnplugGrace() {
         guard unplugGraceEndDate != nil || isInUnplugGrace else { return }
+        audit.record(.graceEnd, trigger: trigger.auditKind, awake: isAwake)
         unplugGraceEndDate = nil
         isInUnplugGrace = false
         if !isManualSession && holds.isEmpty {
@@ -803,7 +999,7 @@ final class ClamperlEngine {
         if let end = manualEndDate {
             let rawLeft = end.timeIntervalSinceNow.rounded(.up)
             if !rawLeft.isFinite || rawLeft <= 0 {
-                endManualSession()
+                endManualSession(by: "expired")
             } else {
                 let clamped = min(rawLeft, Double(Self.maxManualDurationSeconds))
                 remainingSeconds = Int(clamped)
@@ -854,5 +1050,16 @@ final class ClamperlEngine {
         activeApprovedApps = []
         isDimmed = true
         hasPasswordlessPmset = true
+    }
+}
+
+extension AwakeTrigger {
+    var auditKind: String {
+        switch self {
+        case .inactive: "idle"
+        case .manual: "manual"
+        case .holds: "holds"
+        case .approvedApps: "apps"
+        }
     }
 }

@@ -34,6 +34,7 @@ struct PowerSnapshot: Equatable, Sendable {
 final class PowerMonitor {
     private(set) var snapshot = PowerSnapshot()
     var onChange: ((PowerSnapshot, PowerSnapshot) -> Void)?
+    var onPoll: ((PowerSnapshot) -> Void)?
 
     private var powerSourceRunLoopSource: CFRunLoopSource?
     private var clamshellNotifyPort: IONotificationPortRef?
@@ -129,6 +130,7 @@ final class PowerMonitor {
         if next != previous {
             onChange?(previous, next)
         }
+        onPoll?(next)
     }
 
     // reacts to the lid right away instead of waiting up to 3s for the poll (screen sat black on lid open)

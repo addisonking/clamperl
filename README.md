@@ -31,3 +31,25 @@ Tools:
 - `get_status()`: what is keeping the Mac awake, every hold with time left, and battery, power, lid, and thermal state. Every tool reply includes this.
 
 Holds show in the popover by their reason. End one with its x and any later `hold_awake` with that id fails with a message saying you ended it, so agents don't quietly re-hold. A battery or thermal cutoff clears every hold at once, and restarting Clamperl forgets them all. Closing the lid still sleeps until you install Settings > Lid-closed awake.
+
+## Logs
+
+Settings > Logs shows the last 24 hours and exports a diagnostics report for bug reports. Files live in `~/Library/Logs/Clamperl`:
+
+- `audit-YYYY-MM-DD.jsonl` — one JSON object per line: holds, sessions, awake changes, battery, power, lid, thermal, dimming, safety cutoffs.
+- `crash-*.log` — signal or uncaught-exception breadcrumbs with the last state and raw stack addresses.
+- `crash-report-*.ips` — recent macOS crash reports copied next to the audit trail.
+- `run.json` — marks the running process; if it survives a launch, the previous exit was unclean.
+
+```sh
+# battery and thermal samples, one row per sample
+jq -r 'select(.ev == "sample") | [.ts, .battery, .ac, .lid, .thermal] | @tsv' ~/Library/Logs/Clamperl/audit-*.jsonl
+
+# holds and their lifetimes
+jq -c 'select(.ev | startswith("hold."))' ~/Library/Logs/Clamperl/audit-*.jsonl
+
+# everything from the last hour, from the unified log instead
+log show --last 1h --info --debug --predicate 'subsystem == "com.addisonking.clamperl"'
+```
+
+Audit files are pruned after 7 days on launch and at midnight, and each day is capped at 4 MB. Samples run once a minute while awake and once every five minutes otherwise; no extra timers are used.

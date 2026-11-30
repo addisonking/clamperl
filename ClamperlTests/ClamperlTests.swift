@@ -1128,3 +1128,120 @@ struct ClamperlTests {
         #expect(reply["result"] as? [String: Any] != nil)
     }
 }
+
+// MARK: - Audit & crash logging
+
+@MainActor
+struct AuditLoggingTests {
+    private func temporaryDirectory() -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("clamperl-tests-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    private func encodedLine(_ event: AuditEvent) throws -> String {
+        String(decoding: try JSONEncoder().encode(event), as: UTF8.self)
+    }
+
+    @Test func auditLogWritesJsonlAndPrunesOldDays() throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let now = Date()
+        let calendar = Calendar.current
+        let oldDay = AuditLog.dayKey(calendar.date(byAdding: .day, value: -10, to: now)!, calendar: calendar)
+        let keptDay = AuditLog.dayKey(calendar.date(byAdding: .day, value: -6, to: now)!, calendar: calendar)
+        let oldURL = AuditLog.fileURL(in: directory, day: oldDay)
+        let keptURL = AuditLog.fileURL(in: directory, day: keptDay)
+        try "old\n".write(to: oldURL, atomically: true, encoding: .utf8)
+        try "kept\n".write(to: keptURL, atomically: true, encoding: .utf8)
+
+        let log = AuditLog(directory: directory, enabled: true, clock: { now })
+        log.record(.holdOpen, id: "abc123", reason: "Running tests", sec: 600, holds: 1)
+        log.flushSync()
+
+        let todayURL = AuditLog.fileURL(in: directory, day: AuditLog.dayKey(now, calendar: calendar))
+        let text = try String(contentsOf: todayURL, encoding: .utf8)
+        let line = try #require(text.split(separator: "\n").first)
+        let event = try JSONDecoder().decode(AuditEvent.self, from: Data(line.utf8))
+
+        #expect(event.ev == "hold.open")
+        #expect(event.id == "abc123")
+        #expect(event.reason == "Running tests")
+        #expect(event.sec == 600)
+        #expect(event.holds == 1)
+        #expect(event.ts.isEmpty == false)
+        #expect(!FileManager.default.fileExists(atPath: oldURL.path))
+        #expect(FileManager.default.fileExists(atPath: keptURL.path))
+    }
+
+    @Test func samplingAdaptsToAwakeState() {
+        let now = Date()
+        #expect(!AuditLog.shouldSample(now: now, lastSample: now.addingTimeInterval(-30), awake: true))
+        #expect(AuditLog.shouldSample(now: now, lastSample: now.addingTimeInterval(-61), awake: true))
+        #expect(!AuditLog.shouldSample(now: now, lastSample: now.addingTimeInterval(-61), awake: false))
+        #expect(AuditLog.shouldSample(now: now, lastSample: now.addingTimeInterval(-301), awake: false))
+    }
+
+    @Test func historySummarizesAwakeHoldsBatteryAndThermal() throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let now = Date()
+        func at(_ secondsAgo: TimeInterval) -> String {
+            now.addingTimeInterval(-secondsAgo).formatted(.iso8601)
+        }
+        let lines = [
+            try encodedLine(AuditEvent(ts: at(3 * 3_600), ev: "awake.start", trigger: "manual", awake: true)),
+            try encodedLine(AuditEvent(ts: at(2 * 3_600), ev: "sample", battery: 90, ac: true, thermal: "nominal", awake: true)),
+            try encodedLine(AuditEvent(ts: at(3_600), ev: "hold.open", id: "h1", holds: 1)),
+            try encodedLine(AuditEvent(ts: at(600), ev: "sample", battery: 40, ac: false, thermal: "serious", awake: true)),
+            try encodedLine(AuditEvent(ts: at(300), ev: "awake.stop", trigger: "manual", awake: false)),
+        ]
+        let day = AuditLog.dayKey(now, calendar: .current)
+        try lines.joined(separator: "\n").write(
+            to: AuditLog.fileURL(in: directory, day: day),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let history = AuditLog.history(in: directory, since: now.addingTimeInterval(-86_400), now: now)
+        #expect(abs(history.awakeSeconds - 10_500) < 2)
+        #expect(history.holdCount == 1)
+        #expect(history.batteryLow == 40)
+        #expect(history.batteryHigh == 90)
+        #expect(history.peakThermal == "serious")
+        #expect(history.sampleCount == 2)
+        #expect(history.points.count == 2)
+    }
+
+    @Test func crashRecoveryReadsPreviousRunArtifacts() throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let now = Date()
+        let marker: [String: Any] = [
+            "pid": Int32.max,
+            "startedAt": now.addingTimeInterval(-3_600).timeIntervalSince1970,
+            "version": "1.2.3",
+        ]
+        try JSONSerialization.data(withJSONObject: marker)
+            .write(to: directory.appendingPathComponent(CrashReporter.runMarkerName), options: .atomic)
+
+        let crashURL = directory.appendingPathComponent("crash-100-4242.log")
+        try """
+        ---
+        kind=signal
+        signal=SIGSEGV
+        pid=4242
+        """.write(to: crashURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: crashURL.path)
+
+        let recovery = try #require(CrashReporter.inspect(in: directory, now: now))
+        #expect(recovery.previousVersion == "1.2.3")
+        #expect(recovery.signals == ["SIGSEGV"])
+        #expect(recovery.files.contains("crash-100-4242.log"))
+        #expect(recovery.detail.contains("SIGSEGV"))
+    }
+}

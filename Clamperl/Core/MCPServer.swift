@@ -33,7 +33,11 @@ final class MCPServer {
                 return reply(id, error: -32602, "Missing tool name")
             }
             guard let result = callTool(name, arguments: params["arguments"] as? [String: Any] ?? [:]) else {
+                ClamperlLog.mcp.error("unknown tool \(name, privacy: .public)")
                 return reply(id, error: -32602, "Unknown tool: \(name)")
+            }
+            if let isError = result["isError"] as? Bool {
+                ClamperlLog.mcp.info("tool \(name, privacy: .public) \(isError ? "error" : "ok", privacy: .public)")
             }
             return reply(id, result: result)
         default:
@@ -161,7 +165,7 @@ final class MCPServer {
             "onACPower": power.isOnACPower,
             "lidClosed": power.isClamshellClosed,
             "externalDisplay": power.hasExternalDisplay,
-            "thermalState": Self.thermalName(power.thermalState),
+            "thermalState": power.thermalState.label,
             "lowBatteryCutoffPercent": engine.lowBatteryCutoff,
         ]
         switch engine.trigger {
@@ -200,16 +204,6 @@ final class MCPServer {
             status["autoAwakePaused"] = true
         }
         return status
-    }
-
-    private static func thermalName(_ state: ProcessInfo.ThermalState) -> String {
-        switch state {
-        case .nominal: "nominal"
-        case .fair: "fair"
-        case .serious: "serious"
-        case .critical: "critical"
-        @unknown default: "unknown"
-        }
     }
 
     // MARK: - JSON-RPC

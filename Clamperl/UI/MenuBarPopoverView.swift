@@ -52,7 +52,7 @@ struct MenuBarPopoverView: View {
                     .disabled(engine.isManualSession)
                     .accessibilityHidden(engine.isManualSession)
 
-                    SourceRow(title: "You", detail: "until you stop", tooltip: "You're keeping your Mac awake until you stop it", removeHelp: "Stop keeping awake", remove: engine.endManualSession) {
+                    SourceRow(title: "You", detail: "until you stop", tooltip: "You're keeping your Mac awake until you stop it", removeHelp: "Stop keeping awake", remove: { engine.endManualSession() }) {
                         Image(systemName: "person.fill")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
