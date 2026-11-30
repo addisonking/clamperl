@@ -82,6 +82,7 @@ final class ClamperlEngine {
     let sleepController = SleepController()
     let brightnessController = BrightnessController()
     let lowPowerController = LowPowerController()
+    let speakerController = SpeakerController()
     let appWatcher = AppWatcher()
     let updateChecker = UpdateChecker()
     let configStore: ConfigStore
@@ -100,11 +101,14 @@ final class ClamperlEngine {
     private(set) var userEndedHolds: [String: Date] = [:]
     private(set) var isDimmed = false
     private(set) var isLowPower = false
+    // set once the speakers have been muted for this lid close, so we don't fight a user who unmutes
+    private(set) var hasMutedSpeakersThisClose = false
     private(set) var hasPasswordlessPmset = false
     private(set) var hasPasswordlessLowPower = false
 
     // Observable side-effect trackers for deterministic unit testing without touching real hardware
     private(set) var simulatedSleepNowCount = 0
+    private(set) var simulatedSpeakerMuteCount = 0
     private(set) var isUsingLidClosedOverride = false
 
     var safetyNotice: String? { safetyNoticeKind?.message }
@@ -152,6 +156,12 @@ final class ClamperlEngine {
         }
     }
     var lowPowerOnLidClose: Bool {
+        didSet {
+            persistConfig()
+            reevaluate()
+        }
+    }
+    var muteSpeakersOnLidClose: Bool {
         didSet {
             persistConfig()
             reevaluate()
@@ -215,6 +225,7 @@ final class ClamperlEngine {
             unplugGraceMinutes = 5
             smartDimming = true
             lowPowerOnLidClose = true
+            muteSpeakersOnLidClose = false
             lowBatteryCutoff = 20
             sleepAtLowBattery = true
             launchAtLogin = false
@@ -233,6 +244,7 @@ final class ClamperlEngine {
         unplugGraceMinutes = max(0, min(30, config.unplugGraceMinutes))
         smartDimming = config.smartDimming
         lowPowerOnLidClose = config.lowPowerOnLidClose
+        muteSpeakersOnLidClose = config.muteSpeakersOnLidClose
         lowBatteryCutoff = max(10, min(50, config.lowBatteryCutoff))
         sleepAtLowBattery = config.sleepAtLowBattery
         launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -287,6 +299,7 @@ final class ClamperlEngine {
                 unplugGraceMinutes: unplugGraceMinutes,
                 smartDimming: smartDimming,
                 lowPowerOnLidClose: lowPowerOnLidClose,
+                muteSpeakersOnLidClose: muteSpeakersOnLidClose,
                 lowBatteryCutoff: lowBatteryCutoff,
                 sleepAtLowBattery: sleepAtLowBattery,
                 approvedApps: approvedApps
@@ -780,6 +793,11 @@ final class ClamperlEngine {
             ClamperlLog.power.notice("thermal \(next.thermalState.label, privacy: .public)")
         }
 
+        // opening the lid or docking ends this close; the next undocked close mutes again
+        if !next.isClamshellClosed || (next.isOnACPower && next.hasExternalDisplay) {
+            hasMutedSpeakersThisClose = false
+        }
+
         if next.isOnACPower {
             clearUnplugGrace()
             // plugging in is a fresh "go" signal for auto-awake, so drop any stale pause
@@ -954,6 +972,22 @@ final class ClamperlEngine {
         }
         if isLowPower != wasLowPower {
             audit.record(.lowPower, detail: isLowPower ? "on" : "off", lid: power.isClamshellClosed, lowPower: isLowPower)
+        }
+
+        // mute only, never unmute: opening the lid somewhere quiet shouldn't suddenly play out loud
+        if muteSpeakersOnLidClose && power.isClamshellClosed && !inNativeClamshell && !hasMutedSpeakersThisClose {
+            hasMutedSpeakersThisClose = true
+            let muted: Bool
+            if isDryRun {
+                simulatedSpeakerMuteCount += 1
+                muted = true
+            } else {
+                muted = speakerController.muteBuiltInSpeakers()
+            }
+            if muted {
+                audit.record(.speakerMute, lid: true, awake: isAwake)
+                ClamperlLog.audio.info("muted built-in speakers for lid close")
+            }
         }
     }
 

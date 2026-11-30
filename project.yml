@@ -47,6 +47,7 @@ targets:
         NSPrincipalClass: NSApplication
     dependencies:
       - sdk: IOKit.framework
+      - sdk: CoreAudio.framework
       - sdk: ServiceManagement.framework
       - sdk: AppKit.framework
       - sdk: SwiftUI.framework

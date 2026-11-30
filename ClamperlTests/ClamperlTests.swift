@@ -283,6 +283,47 @@ struct ClamperlTests {
         #expect(!engine.isLowPower)
     }
 
+    @Test func speakersMuteOncePerUndockedLidCloseAndNeverUnmute() {
+        let engine = ClamperlEngine(dryRun: true)
+        let open = PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: false)
+        let closed = PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: true)
+        let docked = PowerSnapshot(batteryPercent: 100, isOnACPower: true, hasExternalDisplay: true, isClamshellClosed: true)
+        engine.applyPowerSnapshot(open)
+        engine.startManualSession(duration: .indefinite)
+
+        // off by default
+        engine.applyPowerSnapshot(closed)
+        #expect(engine.simulatedSpeakerMuteCount == 0)
+
+        // turning it on with the lid already shut mutes right away
+        engine.muteSpeakersOnLidClose = true
+        #expect(engine.simulatedSpeakerMuteCount == 1)
+
+        // later reevaluations during the same close leave the user's choice alone
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 79, isOnACPower: false, isClamshellClosed: true))
+        engine.smartDimming = false
+        #expect(engine.simulatedSpeakerMuteCount == 1)
+
+        // opening doesn't unmute; the next close mutes again
+        engine.applyPowerSnapshot(open)
+        #expect(!engine.hasMutedSpeakersThisClose)
+        engine.applyPowerSnapshot(closed)
+        #expect(engine.simulatedSpeakerMuteCount == 2)
+
+        // docked clamshell steps aside, undocking with the lid shut counts as a fresh close
+        engine.applyPowerSnapshot(open)
+        engine.applyPowerSnapshot(docked)
+        #expect(engine.simulatedSpeakerMuteCount == 2)
+        engine.applyPowerSnapshot(closed)
+        #expect(engine.simulatedSpeakerMuteCount == 3)
+
+        // not keeping the mac awake -> the mac just sleeps, nothing to mute
+        engine.applyPowerSnapshot(open)
+        engine.stopAll()
+        engine.applyPowerSnapshot(closed)
+        #expect(engine.simulatedSpeakerMuteCount == 3)
+    }
+
     @Test func lowPowerModeIsIndependentOfDimmingAndNeedsHelper() {
         let engine = ClamperlEngine(dryRun: true)
         engine.smartDimming = false
@@ -492,6 +533,7 @@ struct ClamperlTests {
         custom.lowBatteryCutoff = 35
         custom.autoAwakeOnlyOnAC = true
         custom.lowPowerOnLidClose = false
+        custom.muteSpeakersOnLidClose = true
         custom.approvedApps = [
             ApprovedApp(bundleIdentifier: "com.t3tools.t3code", name: "T3 Code", isEnabled: true),
         ]
@@ -527,6 +569,7 @@ struct ClamperlTests {
         #expect(loaded.lowBatteryCutoff == 25)
         #expect(loaded.unplugGraceMinutes == 5)
         #expect(loaded.lowPowerOnLidClose == true)
+        #expect(loaded.muteSpeakersOnLidClose == false)
         #expect(loaded.approvedApps.count == 1)
     }
 

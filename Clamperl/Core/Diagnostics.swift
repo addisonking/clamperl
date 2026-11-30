@@ -32,7 +32,7 @@ enum Diagnostics {
         lines.append("## Settings")
         lines.append("watchApprovedApps: \(engine.watchApprovedApps) approvedApps: \(engine.approvedApps.count)")
         lines.append("autoAwakeOnlyOnAC: \(engine.autoAwakeOnlyOnAC) unplugGrace: \(engine.unplugGraceMinutes)m")
-        lines.append("smartDimming: \(engine.smartDimming) lowPowerOnLidClose: \(engine.lowPowerOnLidClose)")
+        lines.append("smartDimming: \(engine.smartDimming) lowPowerOnLidClose: \(engine.lowPowerOnLidClose) muteSpeakersOnLidClose: \(engine.muteSpeakersOnLidClose)")
         lines.append("lowBatteryCutoff: \(engine.lowBatteryCutoff)% sleepAtLowBattery: \(engine.sleepAtLowBattery)")
         lines.append("launchAtLogin: \(engine.launchAtLogin) passwordlessPmset: \(engine.hasPasswordlessPmset)")
         lines.append("")
