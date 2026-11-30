@@ -260,6 +260,7 @@ final class ClamperlEngine {
         power = powerMonitor.snapshot
         activeApprovedApps = appWatcher.activeApprovedApps
         reevaluate()
+        brightnessController.lidStateChanged(closed: power.isClamshellClosed, justOpened: false)
 
         Task { await updateChecker.checkForUpdates() }
     }
@@ -632,6 +633,10 @@ final class ClamperlEngine {
         }
 
         reevaluate()
+
+        if !isDryRun && previous.isClamshellClosed != next.isClamshellClosed {
+            brightnessController.lidStateChanged(closed: next.isClamshellClosed, justOpened: !next.isClamshellClosed)
+        }
     }
 
     private func reevaluate() {
