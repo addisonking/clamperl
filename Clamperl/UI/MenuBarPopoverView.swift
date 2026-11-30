@@ -1,33 +1,30 @@
 import AppKit
 import SwiftUI
 
+// one list of everything keeping the mac awake; each row ends its own reason
 struct MenuBarPopoverView: View {
     @Bindable var engine: ClamperlEngine
     @Environment(\.openSettings) private var openSettings
-    @State private var lastActiveTrigger: AwakeTrigger = .manual(.indefinite)
-    @State private var lastCountdown: String = ""
-
-    private let timerPresets: [SessionDuration] = [.min30, .hour1, .hour2, .hour4]
-    private let swap = Animation.smooth(duration: 0.22)
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("Keep Awake")
+                Text(engine.isAwake ? "Staying Awake" : "Sleeping Normally")
                     .font(.system(size: 13, weight: .semibold))
+                    .contentTransition(.opacity)
+                    .animation(.smooth(duration: 0.2), value: engine.isAwake)
 
                 Spacer()
 
-                Toggle(
-                    "Keep Awake",
-                    isOn: Binding(
-                        get: { engine.isAwake },
-                        set: { engine.setMasterSwitch($0) }
-                    )
-                )
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .labelsHidden()
+                Button("Settings…", systemImage: "gearshape") {
+                    openSettings()
+                    NSApp.activate()
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .keyboardShortcut(",", modifiers: .command)
+                .help("Settings… (⌘,)")
             }
             .padding(.horizontal, 14)
             .padding(.top, 11)
@@ -36,61 +33,42 @@ struct MenuBarPopoverView: View {
             Divider()
                 .padding(.horizontal, 12)
 
-            // both rows stay in the tree; only opacity/offset animate so glass never re-renders mid-swap
-            ZStack(alignment: .leading) {
-                HStack(spacing: 6) {
-                    ForEach(timerPresets) { duration in
-                        Button {
-                            engine.startManualSession(duration: duration)
-                        } label: {
-                            Text(duration.label)
-                                .monospacedDigit()
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.glass)
-                    }
-                }
-                .opacity(engine.isAwake ? 0 : 1)
-                .offset(y: engine.isAwake ? -3 : 0)
-                .allowsHitTesting(!engine.isAwake)
+            VStack(alignment: .leading, spacing: 4) {
+                sources
 
-                activeSessionRow
-                    .opacity(engine.isAwake ? 1 : 0)
-                    .offset(y: engine.isAwake ? 0 : 3)
-                    .allowsHitTesting(engine.isAwake)
-            }
-            .frame(height: 26)
-            .animation(swap, value: engine.isAwake)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-
-            if engine.isAutoAwakePausedForApps {
-                Divider()
-                    .padding(.horizontal, 12)
-
-                HStack(spacing: 6) {
-                    Image(systemName: "pause.circle.fill")
-                        .foregroundStyle(.secondary)
-                    Text("Auto paused")
-                        .fixedSize()
-                    if let first = engine.activeApprovedApps.first {
-                        Text(first.name)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    Spacer(minLength: 4)
-                    Button("Resume") {
-                        engine.setMasterSwitch(true)
+                // button and "you" row share one slot and crossfade, so nothing above shifts
+                ZStack {
+                    Button {
+                        engine.startManualSession(duration: .indefinite)
+                    } label: {
+                        Text("Keep Awake")
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.glass)
-                    .controlSize(.small)
+                    .help("Keep your Mac awake until you stop it")
+                    .opacity(engine.isManualSession ? 0 : 1)
+                    .scaleEffect(engine.isManualSession ? 0.97 : 1)
+                    .allowsHitTesting(!engine.isManualSession)
+                    .disabled(engine.isManualSession)
+                    .accessibilityHidden(engine.isManualSession)
+
+                    SourceRow(title: "You", detail: "until you stop", tooltip: "You're keeping your Mac awake until you stop it", removeHelp: "Stop keeping awake", remove: engine.endManualSession) {
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .opacity(engine.isManualSession ? 1 : 0)
+                    .offset(y: engine.isManualSession ? 0 : 3)
+                    .allowsHitTesting(engine.isManualSession)
+                    .disabled(!engine.isManualSession)
+                    .accessibilityHidden(!engine.isManualSession)
                 }
-                .font(.system(size: 12))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .help("Auto-awake was turned off while approved apps are open. It resumes when you plug in or reopen the app.")
+                .frame(height: 28)
+                .padding(.top, hasOtherSources ? 4 : 0)
+                .animation(.smooth(duration: 0.25), value: engine.isManualSession)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
 
             if let notice = engine.safetyNotice {
                 Divider()
@@ -115,194 +93,216 @@ struct MenuBarPopoverView: View {
                 .padding(.vertical, 7)
             }
 
-            Divider()
-                .padding(.horizontal, 12)
+            if !engine.hasPasswordlessPmset || engine.updateChecker.availableRelease != nil {
+                Divider()
+                    .padding(.horizontal, 12)
 
-            VStack(spacing: 1) {
-                if !engine.hasPasswordlessPmset {
-                    MenuActionRow(title: "Enable Lid-Closed Helper…", isHighlighted: true) {
-                        engine.installClamshellHelper()
+                VStack(spacing: 6) {
+                    if !engine.hasPasswordlessPmset {
+                        actionRow(
+                            "Lid-closed helper",
+                            subtitle: "Not set up",
+                            systemImage: "laptopcomputer",
+                            button: "Set Up"
+                        ) {
+                            engine.installClamshellHelper()
+                        }
+                    }
+                    if let release = engine.updateChecker.availableRelease {
+                        actionRow(
+                            engine.updateChecker.isUpdating ? "Updating to v\(release.version)…" : "v\(release.version) available",
+                            systemImage: "arrow.down.circle",
+                            button: "Update",
+                            isDisabled: engine.updateChecker.isUpdating
+                        ) {
+                            Task { await engine.updateChecker.installAvailableUpdate() }
+                        }
                     }
                 }
-
-                if let release = engine.updateChecker.availableRelease {
-                    MenuActionRow(
-                        title: engine.updateChecker.isUpdating ? "Updating to v\(release.version)…" : "Update to v\(release.version)",
-                        isDisabled: engine.updateChecker.isUpdating
-                    ) {
-                        Task { await engine.updateChecker.installAvailableUpdate() }
-                    }
-                }
-
-                MenuActionRow(title: "Settings…", shortcut: "⌘,") {
-                    openSettings()
-                    NSApp.activate()
-                }
-                .keyboardShortcut(",", modifiers: .command)
-
-                MenuActionRow(title: "Quit", shortcut: "⌘Q") {
-                    engine.shutdownCleanup()
-                    NSApplication.shared.terminate(nil)
-                }
-                .keyboardShortcut("q", modifiers: .command)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 5)
         }
         .frame(width: 264)
-        .onAppear {
-            if engine.trigger.isActive { lastActiveTrigger = engine.trigger }
-            if let c = engine.formattedCountdown { lastCountdown = c }
-        }
-        .onChange(of: engine.trigger) { _, next in
-            if next.isActive { lastActiveTrigger = next }
-        }
-        .onChange(of: engine.formattedCountdown) { _, next in
-            if let next { lastCountdown = next }
-        }
+    }
+
+    private var hasOtherSources: Bool {
+        engine.areAppsKeepingAwake || !engine.holds.isEmpty || engine.isAutoAwakePausedForApps
     }
 
     @ViewBuilder
-    private var activeSessionRow: some View {
-        let displayed = engine.trigger.isActive ? engine.trigger : lastActiveTrigger
-        switch displayed {
-        case .inactive, .manual(.indefinite):
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: 7, height: 7)
-                Text("Awake indefinitely")
-                    .font(.system(size: 12.5, weight: .medium))
-                Spacer()
+    private var sources: some View {
+        if engine.areAppsKeepingAwake {
+            let names = engine.activeApprovedApps.map(\.name)
+            SourceRow(
+                title: names.first ?? "",
+                detail: names.count > 1 ? "+\(names.count - 1)" : nil,
+                trailing: graceCountdown,
+                tooltip: "Kept awake while \(names.joined(separator: ", ")) \(names.count == 1 ? "is" : "are") open",
+                removeHelp: "Pause until you reopen the app or plug in",
+                remove: engine.pauseAutoAwake
+            ) {
+                firstAppIcon
             }
-        case .manual:
-            let countdown = engine.formattedCountdown ?? lastCountdown
+        }
+
+        if engine.isAutoAwakePausedForApps {
             HStack(spacing: 6) {
-                Text(countdown)
-                    .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                Image(systemName: "pause.circle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18)
+                Text(engine.activeApprovedApps.first?.name ?? "")
                     .lineLimit(1)
-                    .contentTransition(.numericText(countsDown: true))
-                    .animation(.smooth(duration: 0.3), value: countdown)
-                Text("left")
-                    .font(.system(size: 12))
+                    .truncationMode(.tail)
+                Text("paused")
                     .foregroundStyle(.secondary)
                     .fixedSize()
-
                 Spacer(minLength: 4)
-
-                Button(engine.canExtendTimer ? "+30m" : "Max") {
-                    engine.extendTimer(bySeconds: 1800)
-                }
-                .monospacedDigit()
-                .buttonStyle(.glass)
-                .disabled(!engine.canExtendTimer)
-                .help(engine.canExtendTimer ? "Add 30 minutes" : "24h limit reached — turn on Keep Awake for indefinite")
+                Button("Resume", action: engine.resumeAutoAwake)
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
             }
-        case .holds(let reasons):
-            HStack(spacing: 7) {
+            .font(.system(size: 12))
+            .help("Resumes on its own when you plug in or reopen the app")
+        }
+
+        let shownHolds = engine.holds.prefix(4)
+        ForEach(Array(shownHolds)) { hold in
+            SourceRow(
+                title: hold.reason,
+                tooltip: "An agent is keeping your Mac awake until it's done (\(Self.latest(hold.expiresAt)) at the latest)",
+                removeHelp: "Stop keeping awake for this agent",
+                remove: { engine.releaseHoldFromMenu(id: hold.id) }
+            ) {
                 Image(systemName: "apple.terminal")
+                    .font(.system(size: 13))
                     .foregroundStyle(.secondary)
-                    .frame(width: 18, height: 18)
-                Text(reasons.first ?? "")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if reasons.count > 1 {
-                    Text("+\(reasons.count - 1)")
-                        .font(.system(size: 12).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
-                }
-                Spacer(minLength: 4)
-                if let countdown = engine.formattedCountdown {
-                    Text(countdown)
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
-                        .contentTransition(.numericText(countsDown: true))
-                }
             }
-            .help(reasons.joined(separator: ", "))
-        case .approvedApps(let names):
-            HStack(spacing: 7) {
-                appIcons(for: names)
-                Text(names.first ?? "")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if names.count > 1 {
-                    Text("+\(names.count - 1)")
-                        .font(.system(size: 12).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
-                }
-                Spacer(minLength: 4)
-                if engine.isInUnplugGrace, let countdown = engine.formattedCountdown {
-                    Text(countdown)
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.orange)
-                        .fixedSize()
-                        .contentTransition(.numericText(countsDown: true))
-                }
-            }
-            .help(names.joined(separator: ", "))
+        }
+        if engine.holds.count > shownHolds.count {
+            let more = engine.holds.count - shownHolds.count
+            Text("+\(more) more agent\(more == 1 ? "" : "s")")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 24)
         }
     }
 
-    private func appIcons(for names: [String]) -> some View {
-        let apps = engine.activeApprovedApps.filter { names.contains($0.name) }.prefix(3)
-        return HStack(spacing: -5) {
-            ForEach(Array(apps)) { app in
-                if let icon = engine.appWatcher.icon(for: app.bundleIdentifier) {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .frame(width: 18, height: 18)
-                } else {
-                    Image(systemName: "app.fill")
+    private var graceCountdown: Text? {
+        guard engine.isInUnplugGrace, let end = engine.unplugGraceEndDate else { return nil }
+        return Text(timerInterval: Date.now...max(end, .now), countsDown: true)
+            .font(.system(size: 11.5).monospacedDigit())
+            .foregroundStyle(.orange)
+    }
+
+    // holds can run up to 24h, so name the day when it isn't today
+    private static func latest(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+    }
+
+    @ViewBuilder
+    private var firstAppIcon: some View {
+        if let app = engine.activeApprovedApps.first, let icon = engine.appWatcher.icon(for: app.bundleIdentifier) {
+            Image(nsImage: icon)
+                .resizable()
+                .frame(width: 18, height: 18)
+        } else {
+            Image(systemName: "app.fill")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func actionRow(
+        _ title: String,
+        subtitle: String? = nil,
+        systemImage: String,
+        button: String,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .lineLimit(1)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                        .frame(width: 18, height: 18)
                 }
             }
+            Spacer(minLength: 4)
+            Button(button, action: action)
+                .buttonStyle(.glass)
+                .controlSize(.small)
+                .disabled(isDisabled)
         }
+        .font(.system(size: 12))
     }
 }
 
-private struct MenuActionRow: View {
+private struct SourceRow<Icon: View>: View {
     let title: String
-    var shortcut: String? = nil
-    var isHighlighted: Bool = false
-    var isDisabled: Bool = false
-    let action: () -> Void
+    var detail: String? = nil
+    var trailing: Text? = nil
+    let tooltip: String
+    let removeHelp: String
+    let remove: () -> Void
+    @ViewBuilder let icon: Icon
 
     @State private var isHovered = false
+    @FocusState private var isRemoveFocused: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    // hover-only would hide it from keyboard users and low-vision setups; tabbing to ✕ reveals it
+    private var showsRemove: Bool {
+        isHovered || isRemoveFocused || contrast == .increased
+    }
 
     var body: some View {
-        Button(action: action) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 12.5, weight: isHighlighted ? .medium : .regular))
-                    .foregroundStyle(isHighlighted ? Color.accentColor : .primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 6)
-                if let shortcut {
-                    Text(shortcut)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.tertiary)
-                        .fixedSize()
-                }
+        HStack(spacing: 6) {
+            icon
+                .frame(width: 18)
+            Text(title)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if let detail {
+                Text(detail)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
             }
-            .padding(.horizontal, 8)
-            .frame(height: 24)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(!isDisabled && isHovered ? Color.primary.opacity(0.08) : .clear)
-            )
-            .opacity(isDisabled ? 0.5 : 1.0)
-            .contentShape(Rectangle())
+            Spacer(minLength: 4)
+            if let trailing {
+                trailing
+                    .fixedSize()
+            }
+            Button(action: remove) {
+                Label("Remove", systemImage: "xmark.circle.fill")
+                    .labelStyle(.iconOnly)
+                    // same glyph, bigger hit area
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(.secondary)
+            .focused($isRemoveFocused)
+            .help(removeHelp)
+            .opacity(showsRemove ? 1 : 0)
         }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
+        .font(.system(size: 12))
+        .frame(height: 24)
+        .contentShape(Rectangle())
         .onHover { isHovered = $0 }
+        .help(tooltip)
+        .contextMenu {
+            Button(removeHelp, systemImage: "xmark.circle", action: remove)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Remove", remove)
     }
 }
