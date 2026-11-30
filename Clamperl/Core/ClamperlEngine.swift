@@ -22,9 +22,17 @@ enum SessionDuration: Int, CaseIterable, Identifiable, Sendable {
     }
 }
 
+// an agent's request to stay awake until it releases it or its estimate runs out
+struct AwakeHold: Identifiable, Equatable, Sendable {
+    let id: String
+    var reason: String
+    var expiresAt: Date
+}
+
 enum AwakeTrigger: Equatable, Sendable {
     case inactive
     case manual(SessionDuration)
+    case holds([String])
     case approvedApps([String])
 
     var isActive: Bool {
@@ -36,6 +44,8 @@ enum AwakeTrigger: Equatable, Sendable {
         switch self {
         case .inactive: "Sleeping Normally"
         case .manual: "Timed Session"
+        case .holds(let reasons):
+            reasons.count == 1 ? reasons[0] : "\(reasons.count) Agent Holds"
         case .approvedApps(let names):
             names.count == 1 ? "Watching \(names[0])" : "Watching \(names.count) Apps"
         }
@@ -58,6 +68,7 @@ enum SafetyNoticeKind: Equatable, Sendable {
 @MainActor
 final class ClamperlEngine {
     static let maxManualDurationSeconds = 24 * 3600
+    static let maxHolds = 64
 
     let powerMonitor = PowerMonitor()
     let sleepController = SleepController()
@@ -75,6 +86,7 @@ final class ClamperlEngine {
     private(set) var power = PowerSnapshot()
     private(set) var approvedApps: [ApprovedApp] = []
     private(set) var activeApprovedApps: [ApprovedApp] = []
+    private(set) var holds: [AwakeHold] = []
     private(set) var isDimmed = false
     private(set) var isLowPower = false
     private(set) var hasPasswordlessPmset = false
@@ -361,6 +373,7 @@ final class ClamperlEngine {
 
     func stopAll(pauseAutoAwake: Bool = true) {
         isManualSession = false
+        holds = []
         if pauseAutoAwake {
             isAutoAwakePaused = !activeApprovedApps.isEmpty
         }
@@ -382,6 +395,80 @@ final class ClamperlEngine {
             brightnessController.setSampling(false)
             brightnessController.restore()
             lowPowerController.restore()
+        }
+    }
+
+    // ends a timed/indefinite session but leaves approved-app auto-awake running
+    func endManualSession() {
+        guard isManualSession else { return }
+        isManualSession = false
+        manualEndDate = nil
+        remainingSeconds = nil
+        countdownTimer?.invalidate()
+        countdownTimer = nil
+        syncHoldCountdown()
+        reevaluate()
+    }
+
+    // MARK: - Agent Holds
+
+    /// Adds a hold, or with `id` resets an existing hold's expiry. nil if `id` is unknown or there are too many holds.
+    @discardableResult
+    func hold(id: String? = nil, reason: String, seconds: Int) -> AwakeHold? {
+        let expiresAt = Date().addingTimeInterval(TimeInterval(max(1, min(seconds, Self.maxManualDurationSeconds))))
+        let reason = String(reason.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+        let hold: AwakeHold
+        if let id {
+            guard let idx = holds.firstIndex(where: { $0.id == id }) else { return nil }
+            holds[idx].expiresAt = expiresAt
+            if !reason.isEmpty { holds[idx].reason = reason }
+            hold = holds[idx]
+        } else {
+            guard holds.count < Self.maxHolds else { return nil }
+            hold = AwakeHold(
+                id: String(UUID().uuidString.prefix(8)).lowercased(),
+                reason: reason.isEmpty ? "Agent" : reason,
+                expiresAt: expiresAt
+            )
+            holds.append(hold)
+        }
+        syncHoldCountdown()
+        reevaluate()
+        return holds.first { $0.id == hold.id }
+    }
+
+    @discardableResult
+    func releaseHold(id: String) -> Bool {
+        guard let idx = holds.firstIndex(where: { $0.id == id }) else { return false }
+        holds.remove(at: idx)
+        syncHoldCountdown()
+        reevaluate()
+        return true
+    }
+
+    private var latestHoldEnd: Date? { holds.map(\.expiresAt).max() }
+
+    private func pruneExpiredHolds() {
+        let now = Date()
+        let live = holds.filter { $0.expiresAt > now }
+        guard live.count != holds.count else { return }
+        holds = live
+        syncHoldCountdown()
+        reevaluate()
+    }
+
+    // holds show the longest one left in the countdown unless a manual session owns it
+    private func syncHoldCountdown() {
+        guard !isManualSession else { return }
+        if let end = latestHoldEnd {
+            remainingSeconds = max(1, Int(end.timeIntervalSinceNow.rounded(.up)))
+            if !isDryRun && countdownTimer == nil {
+                startCountdownTimer()
+            }
+        } else if unplugGraceEndDate == nil {
+            remainingSeconds = nil
+            countdownTimer?.invalidate()
+            countdownTimer = nil
         }
     }
 
@@ -478,6 +565,13 @@ final class ClamperlEngine {
         tickCountdown()
     }
 
+    func expireHoldsForTesting(_ ids: [String]? = nil) {
+        for idx in holds.indices where ids?.contains(holds[idx].id) ?? true {
+            holds[idx].expiresAt = Date().addingTimeInterval(-1)
+        }
+        tickCountdown()
+    }
+
     func expireUnplugGraceForTesting() {
         guard unplugGraceEndDate != nil else { return }
         unplugGraceEndDate = Date().addingTimeInterval(-1)
@@ -527,7 +621,7 @@ final class ClamperlEngine {
         // 1. Low battery safety cutoff (on battery only)
         if power.hasBattery && !power.isOnACPower && power.batteryPercent <= lowBatteryCutoff {
             let wasActive = isAwake
-            let wantsToWake = isManualSession || (!isAutoAwakePaused && canAutoAwakeForApps)
+            let wantsToWake = isManualSession || !holds.isEmpty || (!isAutoAwakePaused && canAutoAwakeForApps)
             if wasActive || wantsToWake {
                 stopAll(pauseAutoAwake: false)
                 safetyNoticeKind = .lowBattery(power.batteryPercent)
@@ -544,7 +638,7 @@ final class ClamperlEngine {
 
         // 2. Thermal protection while lid is closed
         if power.isThermallyCritical && power.isClamshellClosed {
-            let wantsToWake = isManualSession || (!isAutoAwakePaused && canAutoAwakeForApps)
+            let wantsToWake = isManualSession || !holds.isEmpty || (!isAutoAwakePaused && canAutoAwakeForApps)
             if isAwake || wantsToWake {
                 stopAll(pauseAutoAwake: false)
                 safetyNoticeKind = .thermal
@@ -556,6 +650,8 @@ final class ClamperlEngine {
         let desiredTrigger: AwakeTrigger
         if isManualSession {
             desiredTrigger = .manual(selectedDuration)
+        } else if !holds.isEmpty {
+            desiredTrigger = .holds(holds.map(\.reason))
         } else if !isAutoAwakePaused && canAutoAwakeForApps {
             desiredTrigger = .approvedApps(activeApprovedApps.map(\.name))
         } else {
@@ -647,7 +743,7 @@ final class ClamperlEngine {
         guard unplugGraceEndDate != nil || isInUnplugGrace else { return }
         unplugGraceEndDate = nil
         isInUnplugGrace = false
-        if !isManualSession {
+        if !isManualSession && holds.isEmpty {
             countdownTimer?.invalidate()
             countdownTimer = nil
             remainingSeconds = nil
@@ -656,7 +752,7 @@ final class ClamperlEngine {
 
     private func startCountdownTimer() {
         countdownTimer?.invalidate()
-        guard manualEndDate != nil || unplugGraceEndDate != nil else { return }
+        guard manualEndDate != nil || unplugGraceEndDate != nil || !holds.isEmpty else { return }
 
         let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tickCountdown() }
@@ -666,19 +762,22 @@ final class ClamperlEngine {
     }
 
     private func tickCountdown() {
+        pruneExpiredHolds()
+
         if let end = manualEndDate {
             let rawLeft = end.timeIntervalSinceNow.rounded(.up)
             if !rawLeft.isFinite || rawLeft <= 0 {
-                isManualSession = false
-                manualEndDate = nil
-                remainingSeconds = nil
-                countdownTimer?.invalidate()
-                countdownTimer = nil
-                reevaluate()
+                endManualSession()
             } else {
                 let clamped = min(rawLeft, Double(Self.maxManualDurationSeconds))
                 remainingSeconds = Int(clamped)
             }
+            return
+        }
+        guard !isManualSession else { return }
+
+        if let end = latestHoldEnd {
+            remainingSeconds = max(1, Int(end.timeIntervalSinceNow.rounded(.up)))
             return
         }
 

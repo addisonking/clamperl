@@ -44,6 +44,20 @@ enum SnapshotRenderer {
             appearance: .darkAqua,
             to: outDir.appendingPathComponent("popover-auto-dark.png")
         )
+        let holdsEngine = ClamperlEngine(dryRun: true)
+        holdsEngine.hold(reason: "Running test suite", seconds: 45 * 60)
+        holdsEngine.hold(reason: "Refactoring engine", seconds: 25 * 60)
+        renderPopover(
+            view: MenuBarPopoverView(engine: holdsEngine),
+            appearance: .darkAqua,
+            to: outDir.appendingPathComponent("popover-holds-dark.png")
+        )
+        renderPopover(
+            view: MenuBarPopoverView(engine: holdsEngine),
+            appearance: .aqua,
+            to: outDir.appendingPathComponent("popover-holds-light.png")
+        )
+
         let pausedEngine = ClamperlEngine(dryRun: true)
         pausedEngine.applyActiveApprovedApps([
             ApprovedApp(bundleIdentifier: "com.t3tools.t3code", name: "T3 Code (Nightly)", isEnabled: true),
@@ -260,6 +274,18 @@ enum SnapshotRenderer {
         engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 18, isOnACPower: true))
         engine.applyActiveApprovedApps([])
         capture(16)
+
+        // 9. Unplugged, two agents hold it awake over mcp; one finishing doesn't end the other
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
+        capture(12)
+        let tests = engine.hold(reason: "Running test suite", seconds: 45 * 60)
+        capture(22)
+        let refactor = engine.hold(reason: "Refactoring engine", seconds: 90 * 60)
+        capture(22)
+        if let tests { engine.releaseHold(id: tests.id) }
+        capture(22)
+        if let refactor { engine.releaseHold(id: refactor.id) }
+        capture(18)
 
         window.orderOut(nil)
     }

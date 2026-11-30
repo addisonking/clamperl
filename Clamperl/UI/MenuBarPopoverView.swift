@@ -198,6 +198,31 @@ struct MenuBarPopoverView: View {
                 .disabled(!engine.canExtendTimer)
                 .help(engine.canExtendTimer ? "Add 30 minutes" : "24h limit reached — turn on Keep Awake for indefinite")
             }
+        case .holds(let reasons):
+            HStack(spacing: 7) {
+                Image(systemName: "apple.terminal")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 18)
+                Text(reasons.first ?? "")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if reasons.count > 1 {
+                    Text("+\(reasons.count - 1)")
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+                Spacer(minLength: 4)
+                if let countdown = engine.formattedCountdown {
+                    Text(countdown)
+                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .contentTransition(.numericText(countsDown: true))
+                }
+            }
+            .help(reasons.joined(separator: ", "))
         case .approvedApps(let names):
             HStack(spacing: 7) {
                 appIcons(for: names)
