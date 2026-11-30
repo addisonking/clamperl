@@ -1,4 +1,7 @@
-<a href="https://pokemondb.net/pokedex/clamperl"><img src="assets/clamperl.png" width="72" height="72" alt="Clamperl"></a>
+<a href="https://pokemondb.net/pokedex/clamperl"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/icon/clamperl-icon-dark-256.png">
+  <img src="assets/icon/clamperl-icon-light-256.png" width="96" height="96" alt="Clamperl">
+</picture></a>
 
 # Clamperl
 
