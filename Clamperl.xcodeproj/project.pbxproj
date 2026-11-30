@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		1D7B55C805A507C60BE9F304 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 46D5F8637EEDB53B06B0E942 /* AppIcon.icon */; };
 		25442D9E67A1E5BCC9370A4B /* LowPowerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FE686F7149D647778EF38CB /* LowPowerController.swift */; };
 		2A0A6349B757CED19F95744E /* ClamperlApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C90F6F1B15C06B91051B7CF0 /* ClamperlApp.swift */; };
 		2A59C705AEE4768162B01032 /* MCPServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F83459F13090F43A4951A89 /* MCPServer.swift */; };
@@ -47,6 +48,7 @@
 		2DB5D1A2FC726C8F952A27E7 /* AppKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppKit.framework; path = System/Library/Frameworks/AppKit.framework; sourceTree = SDKROOT; };
 		2FE686F7149D647778EF38CB /* LowPowerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LowPowerController.swift; sourceTree = "<group>"; };
 		337B008154D3D9B510E953A3 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+		46D5F8637EEDB53B06B0E942 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		4B1B80AD8F8D931B40265878 /* Clamperl.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Clamperl.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		58DCDABFA6DFEFADEFFA83EC /* ClamperlTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ClamperlTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5D6601274FE12AA1E0FB9132 /* SleepController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepController.swift; sourceTree = "<group>"; };
@@ -115,6 +117,7 @@
 		54C57E59B07C4C0559786EEC /* Clamperl */ = {
 			isa = PBXGroup;
 			children = (
+				46D5F8637EEDB53B06B0E942 /* AppIcon.icon */,
 				767F67F35B3B542BA2D686E7 /* Assets.xcassets */,
 				50CAAA1D57D96F80D33CF631 /* App */,
 				DD1C6B7861834CE90FBF574F /* Core */,
@@ -250,6 +253,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1D7B55C805A507C60BE9F304 /* AppIcon.icon in Resources */,
 				F18C7CEEA5538E14B798FB8D /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
