@@ -1,0 +1,25 @@
+name: Setup
+description: Select the newest Xcode and install pinned XcodeGen
+
+runs:
+  using: composite
+  steps:
+    - name: Select latest Xcode
+      shell: bash
+      run: |
+        LATEST_XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+        echo "Using $LATEST_XCODE"
+        sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+        xcodebuild -version
+
+    - name: Install pinned XcodeGen
+      shell: bash
+      env:
+        XCODEGEN_VERSION: "2.49.0"
+        XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
+      run: |
+        curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+          "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+        echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+        unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
