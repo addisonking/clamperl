@@ -57,6 +57,25 @@ enum SnapshotRenderer {
             appearance: .aqua,
             to: outDir.appendingPathComponent("popover-holds-light.png")
         )
+        let holdsTimerEngine = ClamperlEngine(dryRun: true)
+        holdsTimerEngine.hold(reason: "berms refactor builds and runs the full test suite", seconds: 6 * 3600)
+        holdsTimerEngine.startManualSession(duration: .hour1)
+        renderPopover(
+            view: MenuBarPopoverView(engine: holdsTimerEngine),
+            appearance: .darkAqua,
+            to: outDir.appendingPathComponent("popover-holds-timer-dark.png")
+        )
+        let appsHoldsEngine = ClamperlEngine(dryRun: true)
+        appsHoldsEngine.applyActiveApprovedApps([
+            ApprovedApp(bundleIdentifier: "com.t3tools.t3code", name: "T3 Code", isEnabled: true),
+            ApprovedApp(bundleIdentifier: "com.mitchellh.ghostty", name: "Ghostty", isEnabled: true),
+        ])
+        appsHoldsEngine.hold(reason: "Running test suite", seconds: 45 * 60)
+        renderPopover(
+            view: MenuBarPopoverView(engine: appsHoldsEngine),
+            appearance: .darkAqua,
+            to: outDir.appendingPathComponent("popover-apps-holds-dark.png")
+        )
 
         let pausedEngine = ClamperlEngine(dryRun: true)
         pausedEngine.applyActiveApprovedApps([

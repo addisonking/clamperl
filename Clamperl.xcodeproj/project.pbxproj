@@ -16,6 +16,7 @@
 		36CD88FAA53CA4E53BF09320 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AE914AA59CCC86FB8A46543 /* SettingsView.swift */; };
 		389AC3403FE3C699E8531182 /* MCPSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = E40A7971D265B6FCDA7F6A5B /* MCPSocket.swift */; };
 		3CD7B193A596B3888BDBDC01 /* ClamperlEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB4797ECA960EA30ACC4B690 /* ClamperlEngine.swift */; };
+		4FBE6880BF55D8CC1ABF942B /* MenuBarIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A981B0F4322B6DA730AC9A3 /* MenuBarIcon.swift */; };
 		55D16DD6FD103488488316E9 /* MenuBarPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 194C90878E8862ED94C3D4CD /* MenuBarPopoverView.swift */; };
 		59A372201277BCD31C1BC3A2 /* ConfigStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BB036FF2F52B2DD2D7541F4 /* ConfigStore.swift */; };
 		77EFE44B9969BC0879D4E978 /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2DB5D1A2FC726C8F952A27E7 /* AppKit.framework */; };
@@ -49,6 +50,7 @@
 		2FE686F7149D647778EF38CB /* LowPowerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LowPowerController.swift; sourceTree = "<group>"; };
 		337B008154D3D9B510E953A3 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 		46D5F8637EEDB53B06B0E942 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
+		4A981B0F4322B6DA730AC9A3 /* MenuBarIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarIcon.swift; sourceTree = "<group>"; };
 		4B1B80AD8F8D931B40265878 /* Clamperl.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Clamperl.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		58DCDABFA6DFEFADEFFA83EC /* ClamperlTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ClamperlTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5D6601274FE12AA1E0FB9132 /* SleepController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepController.swift; sourceTree = "<group>"; };
@@ -98,6 +100,7 @@
 		201AFB8A17A8F82695F313FE /* UI */ = {
 			isa = PBXGroup;
 			children = (
+				4A981B0F4322B6DA730AC9A3 /* MenuBarIcon.swift */,
 				194C90878E8862ED94C3D4CD /* MenuBarPopoverView.swift */,
 				0AE914AA59CCC86FB8A46543 /* SettingsView.swift */,
 				AA3C0F7567EC2E6EABC75BD7 /* SnapshotRenderer.swift */,
@@ -281,6 +284,7 @@
 				25442D9E67A1E5BCC9370A4B /* LowPowerController.swift in Sources */,
 				2A59C705AEE4768162B01032 /* MCPServer.swift in Sources */,
 				389AC3403FE3C699E8531182 /* MCPSocket.swift in Sources */,
+				4FBE6880BF55D8CC1ABF942B /* MenuBarIcon.swift in Sources */,
 				55D16DD6FD103488488316E9 /* MenuBarPopoverView.swift in Sources */,
 				9CF96F9D3A517C0F5F3BE870 /* PowerMonitor.swift in Sources */,
 				9802E89DAD2A73C3AC9264DC /* PrivilegedPmset.swift in Sources */,

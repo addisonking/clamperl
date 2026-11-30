@@ -22,6 +22,14 @@ enum SessionDuration: Int, CaseIterable, Identifiable, Sendable {
     }
 }
 
+// the menu bar only says whether the mac is staying awake; the popover says why
+enum MenuBarIcon: Equatable, Sendable {
+    case idle
+    case awake
+    case aboutToSleep
+    case warning
+}
+
 // an agent's request to stay awake until it releases it or its estimate runs out
 struct AwakeHold: Identifiable, Equatable, Sendable {
     let id: String
@@ -178,8 +186,8 @@ final class ClamperlEngine {
     }
 
     private var manualEndDate: Date?
-    private var unplugGraceEndDate: Date?
-    private var isManualSession = false
+    private(set) var unplugGraceEndDate: Date?
+    private(set) var isManualSession = false
     private(set) var isAutoAwakePaused = false
     private var countdownTimer: Timer?
     private var isDemoMode = false
@@ -276,21 +284,33 @@ final class ClamperlEngine {
 
     // paused by the user while an approved app could otherwise keep the mac awake right now
     var isAutoAwakePausedForApps: Bool {
-        isAutoAwakePaused && !isAwake && canAutoAwakeForApps
+        isAutoAwakePaused && canAutoAwakeForApps
+    }
+
+    // what the master toggle shows: the user's own session or auto-awake, never agent holds
+    var isUserKeepingAwake: Bool {
+        isManualSession || areAppsKeepingAwake
+    }
+
+    var areAppsKeepingAwake: Bool {
+        !isAutoAwakePaused && canAutoAwakeForApps
     }
 
     var canExtendTimer: Bool {
         isManualSession && manualEndDate != nil && (remainingSeconds ?? 0) < Self.maxManualDurationSeconds
     }
 
-    var menuBarSymbol: String {
-        if safetyNoticeKind != nil { return "exclamationmark.triangle.fill" }
-        if isAwake { return "eye.fill" }
-        return "eye.slash"
+    var menuBarIcon: MenuBarIcon {
+        if safetyNoticeKind != nil { return .warning }
+        guard isAwake else { return .idle }
+        // only apps on their unplug grace are left keeping it awake
+        if !isManualSession && holds.isEmpty && isInUnplugGrace { return .aboutToSleep }
+        return .awake
     }
 
     var menuBarTimerText: String? {
-        guard isAwake, let secs = remainingSeconds, secs > 0 else { return nil }
+        // only a timer the user set; agent holds and app grace aren't theirs, so they'd show up out of nowhere
+        guard isManualSession, manualEndDate != nil, let secs = remainingSeconds, secs > 0 else { return nil }
         if secs < 60 {
             return "\(secs)s"
         }
@@ -323,8 +343,7 @@ final class ClamperlEngine {
 
     func setMasterSwitch(_ shouldWake: Bool) {
         guard shouldWake else {
-            recordUserEnded(holds.map(\.id))
-            stopAll()
+            stopUserSession()
             return
         }
         // If auto-awake was paused while an approved app is still open, resume Auto instead of locking into Indefinite
@@ -371,6 +390,36 @@ final class ClamperlEngine {
         remainingSeconds = Int(clampedLeft)
         if !isDryRun {
             startCountdownTimer()
+        }
+    }
+
+    func pauseAutoAwake() {
+        guard !isAutoAwakePaused else { return }
+        isAutoAwakePaused = true
+        clearUnplugGrace()
+        if !isManualSession { syncHoldCountdown() }
+        reevaluate()
+    }
+
+    func resumeAutoAwake() {
+        guard isAutoAwakePaused else { return }
+        isAutoAwakePaused = false
+        reevaluate()
+    }
+
+    // the toggle's off: ends the user's session and pauses auto-awake, but agents keep their holds
+    private func stopUserSession() {
+        guard !holds.isEmpty else {
+            stopAll()
+            return
+        }
+        isAutoAwakePaused = !activeApprovedApps.isEmpty
+        clearUnplugGrace()
+        if isManualSession {
+            endManualSession()
+        } else {
+            syncHoldCountdown()
+            reevaluate()
         }
     }
 

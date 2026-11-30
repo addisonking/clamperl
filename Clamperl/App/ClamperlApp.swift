@@ -6,9 +6,28 @@ import SwiftUI
 final class ClamperlAppDelegate: NSObject, NSApplicationDelegate {
     static var onTerminateHandler: (@MainActor () -> Void)?
     private var signalSources: [DispatchSourceSignal] = []
+    private var statusMenuMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installSignalHandlers()
+        installStatusItemMenu()
+    }
+
+    // MenuBarExtra has no right-click, so catch it on the status item's window and show a plain menu
+    private func installStatusItemMenu() {
+        statusMenuMonitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { event in
+            let isContextClick = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
+            guard isContextClick,
+                  let window = event.window,
+                  window.className.contains("NSStatusBarWindow"),
+                  let view = window.contentView
+            else { return event }
+
+            let menu = NSMenu()
+            menu.addItem(withTitle: "Quit Clamperl", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            NSMenu.popUpContextMenu(menu, with: event, for: view)
+            return nil
+        }
     }
 
     func installSignalHandlers() {
@@ -36,7 +55,6 @@ final class ClamperlAppDelegate: NSObject, NSApplicationDelegate {
 struct ClamperlApp: App {
     @NSApplicationDelegateAdaptor(ClamperlAppDelegate.self) private var appDelegate
     @State private var engine: ClamperlEngine
-    @State private var isPopoverOpen = false
 
     init() {
         let args = CommandLine.arguments
@@ -72,20 +90,10 @@ struct ClamperlApp: App {
         MenuBarExtra {
             MenuBarPopoverView(engine: engine)
                 .onAppear {
-                    isPopoverOpen = true
                     appDelegate.installSignalHandlers()
                 }
-                .onDisappear {
-                    isPopoverOpen = false
-                }
         } label: {
-            HStack(spacing: 3) {
-                Image(systemName: engine.menuBarSymbol)
-                if !isPopoverOpen, let timerText = engine.menuBarTimerText {
-                    Text(timerText)
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                }
-            }
+            Image(nsImage: engine.menuBarIcon.image)
         }
         .menuBarExtraStyle(.window)
 
