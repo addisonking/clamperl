@@ -241,6 +241,17 @@ struct ClamperlTests {
         #expect(BrightnessController.levelToRestore(current: 0.5, recent: stale, now: now) == 0.5)
     }
 
+    @Test func keyboardReappliesOnlyWhenKeysComeBackDark() {
+        // undocked with the lid shut, opened to dark keys -> put the open-lid level back
+        #expect(BrightnessController.keyboardLevelToReapply(current: 0, lastOpenLid: 0.54) == 0.54)
+        // macOS (or our own restore) already lit them
+        #expect(BrightnessController.keyboardLevelToReapply(current: 0.3, lastOpenLid: 0.54) == nil)
+        // user had them off on purpose
+        #expect(BrightnessController.keyboardLevelToReapply(current: 0, lastOpenLid: 0) == nil)
+        // never saw the lid open since launch
+        #expect(BrightnessController.keyboardLevelToReapply(current: 0, lastOpenLid: nil) == nil)
+    }
+
     @Test func lowPowerModeEngagesOnlyWhenLidClosed() {
         let engine = ClamperlEngine(dryRun: true)
         engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: false))

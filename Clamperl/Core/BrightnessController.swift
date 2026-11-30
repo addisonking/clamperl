@@ -26,6 +26,13 @@ final class BrightnessController {
     private var sampleTimer: Timer?
     nonisolated static let sampleWindow: TimeInterval = 5
 
+    // macOS sometimes leaves the keys dark after the lid opens (seen undocking with the lid shut), so the
+    // open-lid level is tracked and put back if they're still at 0 once things settle
+    private var lastOpenLidKeyboardLevel: Float?
+    private var keyboardSampleTimer: Timer?
+    private var keyboardReapplyTask: Task<Void, Never>?
+    nonisolated static let keyboardSettleDelay: Duration = .seconds(2)
+
     var hasPendingRestore: Bool {
         savedDisplayBrightness != nil || savedKeyboardBrightness != nil
     }
@@ -108,6 +115,51 @@ final class BrightnessController {
         }
         RunLoop.main.add(timer, forMode: .common)
         sampleTimer = timer
+    }
+
+    /// Call on launch and on every lid change, whether or not a session is running.
+    func lidStateChanged(closed: Bool, justOpened: Bool) {
+        keyboardReapplyTask?.cancel()
+        keyboardReapplyTask = nil
+        keyboardSampleTimer?.invalidate()
+        keyboardSampleTimer = nil
+        guard !closed else { return }
+
+        guard justOpened else {
+            startKeyboardSampling()
+            return
+        }
+        // hold off sampling until after the reapply so the dark post-open reading isn't taken as the user's level
+        keyboardReapplyTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.keyboardSettleDelay)
+            guard let self, !Task.isCancelled else { return }
+            if let current = self.currentKeyboardBrightness(),
+               let level = Self.keyboardLevelToReapply(current: current, lastOpenLid: self.lastOpenLidKeyboardLevel) {
+                self.setKeyboardBrightness(level)
+            }
+            self.keyboardReapplyTask = nil
+            self.startKeyboardSampling()
+        }
+    }
+
+    /// The last open-lid level when the keys came back dark, nil when there's nothing to fix.
+    nonisolated static func keyboardLevelToReapply(current: Float, lastOpenLid: Float?) -> Float? {
+        guard current == 0, let lastOpenLid, lastOpenLid > 0 else { return nil }
+        return lastOpenLid
+    }
+
+    private func startKeyboardSampling() {
+        sampleKeyboard()
+        let timer = Timer(timeInterval: 3.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.sampleKeyboard() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        keyboardSampleTimer = timer
+    }
+
+    private func sampleKeyboard() {
+        guard savedKeyboardBrightness == nil, let value = currentKeyboardBrightness() else { return }
+        lastOpenLidKeyboardLevel = value
     }
 
     /// Highest of the current reading and the open-lid readings from the last `sampleWindow` seconds.
