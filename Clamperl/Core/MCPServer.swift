@@ -101,6 +101,9 @@ final class MCPServer {
                 return toolResult("minutes must be an integer from 1 to 1440.", isError: true)
             }
             let id = (arguments["hold_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            if let id, let endedAt = engine.userEndedHolds[id] {
+                return toolResult("The user ended hold \"\(id)\" from the Clamperl menu bar at \(Self.clock(endedAt)), so the Mac is allowed to sleep. Don't start a new hold unless the user asks.", isError: true)
+            }
             if let id, !engine.holds.contains(where: { $0.id == id }) {
                 return toolResult("No hold \"\(id)\" (it expired, was released, or Clamperl restarted). Call hold_awake without hold_id for a new one.", isError: true)
             }
@@ -116,6 +119,9 @@ final class MCPServer {
             }
             return toolResult(message)
         case "release_hold":
+            if let id = arguments["hold_id"] as? String, let endedAt = engine.userEndedHolds[id] {
+                return toolResult("Already ended by the user from the Clamperl menu bar at \(Self.clock(endedAt)). Nothing to release.")
+            }
             guard let id = arguments["hold_id"] as? String, engine.releaseHold(id: id) else {
                 return toolResult("No such hold (it may have already expired). Nothing to release.")
             }
@@ -127,6 +133,10 @@ final class MCPServer {
         default:
             return nil
         }
+    }
+
+    private static func clock(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
     }
 
     private func toolResult(_ message: String?, isError: Bool = false) -> [String: Any] {

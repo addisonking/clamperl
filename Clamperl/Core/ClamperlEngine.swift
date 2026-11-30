@@ -87,6 +87,8 @@ final class ClamperlEngine {
     private(set) var approvedApps: [ApprovedApp] = []
     private(set) var activeApprovedApps: [ApprovedApp] = []
     private(set) var holds: [AwakeHold] = []
+    // holds the user ended themselves, so an agent touching one later is told why instead of re-holding
+    private(set) var userEndedHolds: [String: Date] = [:]
     private(set) var isDimmed = false
     private(set) var isLowPower = false
     private(set) var hasPasswordlessPmset = false
@@ -321,6 +323,7 @@ final class ClamperlEngine {
 
     func setMasterSwitch(_ shouldWake: Bool) {
         guard shouldWake else {
+            recordUserEnded(holds.map(\.id))
             stopAll()
             return
         }
@@ -444,6 +447,19 @@ final class ClamperlEngine {
         syncHoldCountdown()
         reevaluate()
         return true
+    }
+
+    func releaseHoldFromMenu(id: String) {
+        recordUserEnded([id])
+        releaseHold(id: id)
+    }
+
+    private func recordUserEnded(_ ids: [String]) {
+        let now = Date()
+        for id in ids { userEndedHolds[id] = now }
+        guard userEndedHolds.count > Self.maxHolds else { return }
+        let oldest = userEndedHolds.sorted { $0.value < $1.value }.prefix(userEndedHolds.count - Self.maxHolds)
+        for (id, _) in oldest { userEndedHolds[id] = nil }
     }
 
     private var latestHoldEnd: Date? { holds.map(\.expiresAt).max() }
