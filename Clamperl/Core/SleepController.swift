@@ -50,6 +50,8 @@ final class SleepController {
                 )
                 if fallbackStatus == kIOReturnSuccess {
                     systemAssertionID = fallbackID
+                } else {
+                    ClamperlLog.sleep.error("sleep assertion failed: \(sysStatus, privacy: .public)/\(fallbackStatus, privacy: .public)")
                 }
             }
         }
@@ -80,6 +82,7 @@ final class SleepController {
                 isClamshellOverrideActive = true
                 startWatchdog()
             } else {
+                ClamperlLog.sleep.error("lid-closed override failed")
                 PrivilegedPmset.removeMarker(Self.markerURL)
             }
         } else if !allowLidClosed && isClamshellOverrideActive {
@@ -120,6 +123,7 @@ final class SleepController {
     }
 
     func sleepSystemNow() {
+        ClamperlLog.sleep.notice("sleeping now after safety cutoff")
         emergencyRestore()
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
@@ -162,7 +166,10 @@ final class SleepController {
             .replacingOccurrences(of: "\"", with: "\\\"")
         var error: NSDictionary?
         NSAppleScript(source: "do shell script \"\(escaped)\" with administrator privileges")?.executeAndReturnError(&error)
-        guard error == nil else { return false }
+        guard error == nil else {
+            ClamperlLog.sleep.error("helper uninstall failed")
+            return false
+        }
         isClamshellOverrideActive = false
         release()
         PrivilegedPmset.removeMarker(Self.markerURL)

@@ -81,6 +81,9 @@ final class BrightnessController {
         }
 
         isDimmed = dimmedAny
+        if !dimmedAny {
+            ClamperlLog.brightness.debug("nothing available to dim")
+        }
     }
 
     func restore() {

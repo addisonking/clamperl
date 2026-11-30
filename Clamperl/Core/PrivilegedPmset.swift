@@ -158,6 +158,7 @@ enum PrivilegedPmset {
             try proc.run()
             return proc
         } catch {
+            ClamperlLog.sleep.error("watchdog failed to start: \(error.localizedDescription, privacy: .public)")
             return nil
         }
     }
@@ -201,8 +202,12 @@ enum PrivilegedPmset {
         do {
             try proc.run()
             proc.waitUntilExit()
+            if proc.terminationStatus != 0 {
+                ClamperlLog.sleep.error("sudo pmset failed: \(args.joined(separator: " "), privacy: .public)")
+            }
             return proc.terminationStatus == 0
         } catch {
+            ClamperlLog.sleep.error("sudo pmset failed to launch: \(error.localizedDescription, privacy: .public)")
             return false
         }
     }

@@ -30,11 +30,13 @@ final class LowPowerController {
         // marker first so a crash right after the pmset call still gets recovered
         PrivilegedPmset.writeMarker(Self.markerURL)
         guard PrivilegedPmset.setSync(Self.key, true) else {
+            ClamperlLog.sleep.error("low power mode engage failed")
             PrivilegedPmset.removeMarker(Self.markerURL)
             return
         }
 
         isActive = true
+        ClamperlLog.sleep.info("low power mode engaged")
         if watchdogProcess?.isRunning != true {
             watchdogProcess = PrivilegedPmset.startWatchdog(Self.key, marker: Self.markerURL)
         }
@@ -43,6 +45,7 @@ final class LowPowerController {
     func restore() {
         guard isActive else { return }
         isActive = false
+        ClamperlLog.sleep.info("low power mode restored")
         PrivilegedPmset.resetInBackground(Self.key, marker: Self.markerURL)
     }
 
