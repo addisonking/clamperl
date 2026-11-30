@@ -40,6 +40,9 @@ struct ClamperlApp: App {
 
     init() {
         let args = CommandLine.arguments
+        if args.contains("--mcp") {
+            MCPBridge.run()
+        }
         if let idx = args.firstIndex(of: "--snapshot"), idx + 1 < args.count {
             SnapshotRenderer.renderAll(to: args[idx + 1])
             exit(0)
@@ -55,7 +58,11 @@ struct ClamperlApp: App {
 
         let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         let created = ClamperlEngine(demoMode: isTesting)
-        ClamperlAppDelegate.onTerminateHandler = { [created] in
+        let mcp = isTesting ? nil : MCPSocketServer(
+            handler: MCPServer(engine: created, version: created.updateChecker.currentVersion)
+        )
+        ClamperlAppDelegate.onTerminateHandler = { [created, mcp] in
+            mcp?.stop()
             created.shutdownCleanup()
         }
         _engine = State(initialValue: created)

@@ -779,4 +779,124 @@ struct ClamperlTests {
         #expect(!UpdateChecker.isValidSignature(sig, for: zip))
         #expect(!UpdateChecker.isValidSignature("garbage", for: zip, publicKey: pub))
     }
+
+    private func mcpCall(_ server: MCPServer, _ message: [String: Any]) throws -> [String: Any] {
+        let line = try JSONSerialization.data(withJSONObject: message)
+        let reply = try #require(server.handle(line))
+        return try #require(try JSONSerialization.jsonObject(with: reply) as? [String: Any])
+    }
+
+    private func mcpTool(_ server: MCPServer, _ name: String, _ arguments: [String: Any] = [:]) throws -> [String: Any] {
+        let reply = try mcpCall(server, [
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": ["name": name, "arguments": arguments],
+        ])
+        return try #require(reply["result"] as? [String: Any])
+    }
+
+    @Test func mcpHandshakeAndToolList() throws {
+        let server = MCPServer(engine: ClamperlEngine(dryRun: true), version: "9.9.9")
+
+        let initReply = try mcpCall(server, [
+            "jsonrpc": "2.0", "id": "a", "method": "initialize",
+            "params": ["protocolVersion": "2025-03-26", "capabilities": [:], "clientInfo": ["name": "test", "version": "1"]],
+        ])
+        #expect(initReply["id"] as? String == "a")
+        let result = try #require(initReply["result"] as? [String: Any])
+        #expect(result["protocolVersion"] as? String == "2025-03-26")
+        #expect((result["serverInfo"] as? [String: Any])?["version"] as? String == "9.9.9")
+
+        // notifications get no reply
+        let note = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "method": "notifications/initialized"])
+        #expect(server.handle(note) == nil)
+
+        let list = try mcpCall(server, ["jsonrpc": "2.0", "id": 2, "method": "tools/list"])
+        let tools = try #require((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        #expect(tools.compactMap { $0["name"] as? String } == ["get_status", "start_session", "extend_session", "stop_session"])
+
+        let unknown = try mcpCall(server, ["jsonrpc": "2.0", "id": 3, "method": "resources/list"])
+        #expect((unknown["error"] as? [String: Any])?["code"] as? Int == -32601)
+
+        let garbage = try #require(server.handle(Data("not json".utf8)))
+        let parsed = try #require(try JSONSerialization.jsonObject(with: garbage) as? [String: Any])
+        #expect((parsed["error"] as? [String: Any])?["code"] as? Int == -32700)
+    }
+
+    @Test func mcpToolsDriveSessions() throws {
+        let engine = ClamperlEngine(dryRun: true)
+        let server = MCPServer(engine: engine)
+
+        #expect(try mcpTool(server, "extend_session", ["minutes": 10])["isError"] as? Bool == true)
+
+        #expect(try mcpTool(server, "start_session", ["duration": "2h"])["isError"] as? Bool == false)
+        #expect(engine.trigger == .manual(.hour2))
+        #expect(server.status()["duration"] as? String == "2h")
+        #expect(server.status()["remainingSeconds"] as? Int == 7200)
+
+        #expect(try mcpTool(server, "extend_session", ["minutes": 30])["isError"] as? Bool == false)
+        #expect(engine.remainingSeconds == 9000)
+
+        #expect(try mcpTool(server, "start_session", ["duration": "5y"])["isError"] as? Bool == true)
+        #expect(try mcpTool(server, "extend_session", ["minutes": 0])["isError"] as? Bool == true)
+
+        let status = try mcpTool(server, "get_status")
+        let content = try #require(status["content"] as? [[String: Any]])
+        let text = try #require(content.last?["text"] as? String)
+        let decoded = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        #expect(decoded["awake"] as? Bool == true)
+        #expect(decoded["trigger"] as? String == "manual")
+
+        _ = try mcpTool(server, "stop_session")
+        #expect(!engine.isAwake)
+        let unknown = try mcpCall(server, [
+            "jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": ["name": "nope"],
+        ])
+        #expect((unknown["error"] as? [String: Any])?["code"] as? Int == -32602)
+    }
+
+    @Test func mcpStopLeavesApprovedAppAutoAwake() throws {
+        let engine = ClamperlEngine(dryRun: true)
+        let server = MCPServer(engine: engine)
+        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
+
+        engine.applyActiveApprovedApps([app])
+        _ = try mcpTool(server, "start_session", ["duration": "indefinite"])
+        #expect(engine.trigger == .manual(.indefinite))
+
+        _ = try mcpTool(server, "stop_session")
+        #expect(engine.trigger == .approvedApps(["Agent"]))
+        #expect(!engine.isAutoAwakePausedForApps)
+    }
+
+    @Test func mcpStartBlockedByLowBattery() throws {
+        let engine = ClamperlEngine(dryRun: true)
+        let server = MCPServer(engine: engine)
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 5, isOnACPower: false))
+
+        let result = try mcpTool(server, "start_session")
+        #expect(result["isError"] as? Bool == true)
+        #expect(!engine.isAwake)
+    }
+
+    // nonisolated so the main actor stays free for the server's main-queue hop
+    @Test nonisolated func mcpSocketRoundTrip() async throws {
+        let path = NSTemporaryDirectory() + "clamperl-\(UUID().uuidString.prefix(8)).sock"
+        let handler = await MainActor.run { MCPServer(engine: ClamperlEngine(dryRun: true)) }
+        let server = try #require(MCPSocketServer(handler: handler, path: path))
+        defer { server.stop() }
+        // a second instance must not steal a live socket
+        #expect(MCPSocketServer(handler: handler, path: path) == nil)
+
+        let fd = try #require(MCPSocket.connect(to: path))
+        defer { close(fd) }
+        #expect(MCPSocket.writeAll(fd, Data("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n".utf8)))
+
+        var chunk = [UInt8](repeating: 0, count: 1024)
+        let n = read(fd, &chunk, chunk.count)
+        try #require(n > 0)
+        #expect(chunk[n - 1] == 0x0A)
+        let reply = try #require(try JSONSerialization.jsonObject(with: Data(chunk[0..<n])) as? [String: Any])
+        #expect(reply["id"] as? Int == 7)
+        #expect(reply["result"] as? [String: Any] != nil)
+    }
 }

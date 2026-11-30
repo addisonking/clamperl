@@ -385,6 +385,17 @@ final class ClamperlEngine {
         }
     }
 
+    // ends a timed/indefinite session but leaves approved-app auto-awake running
+    func endManualSession() {
+        guard isManualSession else { return }
+        isManualSession = false
+        manualEndDate = nil
+        remainingSeconds = nil
+        countdownTimer?.invalidate()
+        countdownTimer = nil
+        reevaluate()
+    }
+
     func dismissSafetyNotice() {
         safetyNoticeKind = nil
     }
@@ -669,12 +680,7 @@ final class ClamperlEngine {
         if let end = manualEndDate {
             let rawLeft = end.timeIntervalSinceNow.rounded(.up)
             if !rawLeft.isFinite || rawLeft <= 0 {
-                isManualSession = false
-                manualEndDate = nil
-                remainingSeconds = nil
-                countdownTimer?.invalidate()
-                countdownTimer = nil
-                reevaluate()
+                endManualSession()
             } else {
                 let clamped = min(rawLeft, Double(Self.maxManualDurationSeconds))
                 remainingSeconds = Int(clamped)
