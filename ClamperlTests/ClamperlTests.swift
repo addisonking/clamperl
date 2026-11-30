@@ -918,6 +918,27 @@ struct ClamperlTests {
         #expect(!engine.isAwake)
     }
 
+    @Test func holdsStillExpireDuringAnIndefiniteSession() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.startManualSession(duration: .indefinite)
+        let hold = engine.hold(reason: "Build", seconds: 600)!
+        #expect(engine.remainingSeconds == nil)
+
+        engine.expireHoldsForTesting([hold.id])
+        #expect(engine.holds.isEmpty)
+        #expect(engine.trigger == .manual(.indefinite))
+
+        // releasing the last hold during grace shows the grace countdown, not the old hold's
+        let grace = ClamperlEngine(dryRun: true)
+        grace.autoAwakeOnlyOnAC = true
+        grace.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
+        grace.applyActiveApprovedApps([ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)])
+        grace.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
+        let b = grace.hold(reason: "Build", seconds: 3600)!
+        grace.releaseHold(id: b.id)
+        #expect((1...300).contains(grace.remainingSeconds ?? 0))
+    }
+
     @Test func mcpHoldTools() throws {
         let engine = ClamperlEngine(dryRun: true)
         let server = MCPServer(engine: engine)

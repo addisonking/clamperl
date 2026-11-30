@@ -457,15 +457,21 @@ final class ClamperlEngine {
         reevaluate()
     }
 
-    // holds show the longest one left in the countdown unless a manual session owns it
+    // the timer runs whenever holds exist so they can expire; the countdown shows the longest one unless a manual session owns it
     private func syncHoldCountdown() {
-        guard !isManualSession else { return }
         if let end = latestHoldEnd {
-            remainingSeconds = max(1, Int(end.timeIntervalSinceNow.rounded(.up)))
+            if !isManualSession {
+                remainingSeconds = max(1, Int(end.timeIntervalSinceNow.rounded(.up)))
+            }
             if !isDryRun && countdownTimer == nil {
                 startCountdownTimer()
             }
-        } else if unplugGraceEndDate == nil {
+            return
+        }
+        guard !isManualSession else { return }
+        if let graceEnd = unplugGraceEndDate {
+            remainingSeconds = max(1, Int(graceEnd.timeIntervalSinceNow.rounded(.up)))
+        } else {
             remainingSeconds = nil
             countdownTimer?.invalidate()
             countdownTimer = nil
@@ -774,7 +780,14 @@ final class ClamperlEngine {
             }
             return
         }
-        guard !isManualSession else { return }
+        guard !isManualSession else {
+            // indefinite session: the timer only exists for holds, so stop it once they're gone
+            if holds.isEmpty {
+                countdownTimer?.invalidate()
+                countdownTimer = nil
+            }
+            return
+        }
 
         // grace has to expire even while a hold owns the countdown
         if let graceEnd = unplugGraceEndDate {
