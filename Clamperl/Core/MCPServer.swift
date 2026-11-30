@@ -48,7 +48,7 @@ final class MCPServer {
             "protocolVersion": version,
             "capabilities": ["tools": [:]],
             "serverInfo": ["name": "clamperl", "version": self.version],
-            "instructions": "Clamperl keeps this Mac awake, even with the lid closed. Start a session before long-running work and stop it when you're done.",
+            "instructions": "Clamperl keeps this Mac awake, even with the lid closed. Before long-running work, call hold_awake with a generous estimate and keep the hold_id; call release_hold with it when done. Holds from other agents are independent: the Mac stays awake until every hold is released or expired.",
         ]
     }
 
@@ -61,39 +61,34 @@ final class MCPServer {
     static let tools: [[String: Any]] = [
         [
             "name": "get_status",
-            "description": "Get whether the Mac is being kept awake, why, time left, and battery, power, lid and thermal state.",
+            "description": "Get whether the Mac is being kept awake and why, every active hold, time left, and battery, power, lid and thermal state.",
             "inputSchema": ["type": "object", "properties": [:]],
             "annotations": ["readOnlyHint": true],
         ],
         [
-            "name": "start_session",
-            "description": "Keep the Mac awake (including with the lid closed, if set up) for a fixed time or indefinitely. Replaces any current timed session.",
+            "name": "hold_awake",
+            "description": "Keep the Mac awake (including with the lid closed, if set up) until you release the hold or it expires. Each hold is independent, so other agents' holds are unaffected. Returns a hold_id; pass it back to extend this hold or to release it.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
-                    "duration": [
-                        "type": "string",
-                        "enum": ["30m", "1h", "2h", "4h", "indefinite"],
-                        "description": "How long to stay awake. Defaults to 1h.",
+                    "minutes": [
+                        "type": "integer", "minimum": 1, "maximum": 1440,
+                        "description": "Generous estimate of how long the work takes. The hold expires on its own after this.",
                     ],
-                ],
-            ],
-        ],
-        [
-            "name": "extend_session",
-            "description": "Add time to the current timed session (capped at 24h total).",
-            "inputSchema": [
-                "type": "object",
-                "properties": [
-                    "minutes": ["type": "integer", "minimum": 1, "maximum": 1440, "description": "Minutes to add."],
+                    "reason": ["type": "string", "description": "Short label shown in the menu bar, e.g. \"Running test suite\"."],
+                    "hold_id": ["type": "string", "description": "An existing hold to extend: its expiry resets to now + minutes."],
                 ],
                 "required": ["minutes"],
             ],
         ],
         [
-            "name": "stop_session",
-            "description": "End the current timed or indefinite session so the Mac can sleep normally. Approved-app auto-awake is left alone.",
-            "inputSchema": ["type": "object", "properties": [:]],
+            "name": "release_hold",
+            "description": "Release your hold when your work is done. The Mac keeps staying awake while any other hold, timed session or approved app needs it.",
+            "inputSchema": [
+                "type": "object",
+                "properties": ["hold_id": ["type": "string", "description": "The hold_id from hold_awake."]],
+                "required": ["hold_id"],
+            ],
         ],
     ]
 
@@ -101,31 +96,34 @@ final class MCPServer {
         switch name {
         case "get_status":
             return toolResult(nil)
-        case "start_session":
-            let raw = arguments["duration"] as? String ?? "1h"
-            guard let duration = Self.durations[raw] else {
-                return toolResult("Unknown duration \"\(raw)\". Use 30m, 1h, 2h, 4h or indefinite.", isError: true)
-            }
-            engine.startManualSession(duration: duration)
-            if !engine.isAwake {
-                return toolResult("Couldn't start: \(engine.safetyNotice ?? "blocked by a safety rule").", isError: true)
-            }
-            if !engine.hasPasswordlessPmset {
-                return toolResult("Awake, but lid-closed awake isn't set up, so closing the lid will still sleep. Install it from Clamperl Settings → Lid-closed awake.")
-            }
-            return toolResult("Awake for \(raw).")
-        case "extend_session":
+        case "hold_awake":
             guard let minutes = arguments["minutes"] as? Int, (1...1440).contains(minutes) else {
                 return toolResult("minutes must be an integer from 1 to 1440.", isError: true)
             }
-            guard engine.canExtendTimer else {
-                return toolResult("No timed session to extend (or it's already at 24h). Use start_session first.", isError: true)
+            let id = (arguments["hold_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            if let id, !engine.holds.contains(where: { $0.id == id }) {
+                return toolResult("No hold \"\(id)\" (it expired, was released, or Clamperl restarted). Call hold_awake without hold_id for a new one.", isError: true)
             }
-            engine.extendTimer(bySeconds: minutes * 60)
-            return toolResult("Extended by \(minutes)m.")
-        case "stop_session":
-            engine.endManualSession()
-            return toolResult(engine.isAwake ? "Session ended, but an approved app is still keeping the Mac awake." : "Session ended.")
+            if id == nil && engine.holds.count >= ClamperlEngine.maxHolds {
+                return toolResult("Too many holds. Release finished ones first.", isError: true)
+            }
+            guard let hold = engine.hold(id: id, reason: arguments["reason"] as? String ?? "", seconds: minutes * 60) else {
+                return toolResult("Couldn't hold: \(engine.safetyNotice ?? "blocked by a safety rule").", isError: true)
+            }
+            var message = "\(id == nil ? "Holding" : "Extended hold") \(hold.id) for \(minutes)m. Call release_hold with hold_id \"\(hold.id)\" when done."
+            if !engine.hasPasswordlessPmset {
+                message += " Lid-closed awake isn't set up, so closing the lid will still sleep. Install it from Clamperl Settings → Lid-closed awake."
+            }
+            return toolResult(message)
+        case "release_hold":
+            guard let id = arguments["hold_id"] as? String, engine.releaseHold(id: id) else {
+                return toolResult("No such hold (it may have already expired). Nothing to release.")
+            }
+            let others = engine.holds.count
+            if others > 0 {
+                return toolResult("Released. \(others) other hold\(others == 1 ? "" : "s") still keeping the Mac awake.")
+            }
+            return toolResult(engine.isAwake ? "Released. Still awake: \(engine.trigger.badgeText)." : "Released. Nothing else is holding the Mac awake.")
         default:
             return nil
         }
@@ -159,9 +157,16 @@ final class MCPServer {
         case .manual(let duration):
             status["trigger"] = "manual"
             status["duration"] = Self.durations.first { $0.value == duration }?.key
+        case .holds:
+            status["trigger"] = "holds"
         case .approvedApps(let names):
             status["trigger"] = "approved_apps"
             status["apps"] = names
+        }
+        if !engine.holds.isEmpty {
+            status["holds"] = engine.holds.map { hold -> [String: Any] in
+                ["id": hold.id, "reason": hold.reason, "remainingSeconds": max(0, Int(hold.expiresAt.timeIntervalSinceNow.rounded(.up)))]
+            }
         }
         if let remaining = engine.remainingSeconds {
             status["remainingSeconds"] = remaining

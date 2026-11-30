@@ -377,6 +377,7 @@ struct ClamperlTests {
         try "\(other.processIdentifier)\n".write(to: marker, atomically: true, encoding: .utf8)
         #expect(PrivilegedPmset.markerOwner(marker) == other.processIdentifier)
         #expect(PrivilegedPmset.isLiveClamperl(other.processIdentifier))
+        #expect(PrivilegedPmset.isOwnedByAnotherInstance(marker))
 
         // ourselves, unrelated processes, and dead pids are all fair game for recovery
         #expect(!PrivilegedPmset.isLiveClamperl(getpid()))
@@ -384,6 +385,8 @@ struct ClamperlTests {
         other.terminate()
         other.waitUntilExit()
         #expect(!PrivilegedPmset.isLiveClamperl(other.processIdentifier))
+        #expect(!PrivilegedPmset.isOwnedByAnotherInstance(marker))
+        #expect(!PrivilegedPmset.isOwnedByAnotherInstance(dir.appendingPathComponent("missing")))
     }
 
     @Test func lowBatteryCutoffSleepsAndClearsNoticeOnAC() {
@@ -812,7 +815,7 @@ struct ClamperlTests {
 
         let list = try mcpCall(server, ["jsonrpc": "2.0", "id": 2, "method": "tools/list"])
         let tools = try #require((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        #expect(tools.compactMap { $0["name"] as? String } == ["get_status", "start_session", "extend_session", "stop_session"])
+        #expect(tools.compactMap { $0["name"] as? String } == ["get_status", "hold_awake", "release_hold"])
 
         let unknown = try mcpCall(server, ["jsonrpc": "2.0", "id": 3, "method": "resources/list"])
         #expect((unknown["error"] as? [String: Any])?["code"] as? Int == -32601)
@@ -822,60 +825,125 @@ struct ClamperlTests {
         #expect((parsed["error"] as? [String: Any])?["code"] as? Int == -32700)
     }
 
-    @Test func mcpToolsDriveSessions() throws {
+    @Test func holdsKeepAwakeUntilEveryOneIsGone() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.autoAwakeOnlyOnAC = true
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
+
+        // holds work on battery even with AC-only auto-awake
+        let a = engine.hold(reason: "Tests", seconds: 600)!
+        let b = engine.hold(reason: "Build", seconds: 3600)!
+        #expect(engine.isAwake)
+        #expect(engine.trigger == .holds(["Tests", "Build"]))
+        #expect(engine.remainingSeconds == 3600)
+
+        // one agent finishing doesn't end another's work
+        #expect(engine.releaseHold(id: b.id))
+        #expect(engine.trigger == .holds(["Tests"]))
+        #expect(engine.remainingSeconds == 600)
+        #expect(!engine.releaseHold(id: b.id))
+
+        // re-holding with an id extends that hold
+        #expect(engine.hold(id: a.id, reason: "", seconds: 1200)?.reason == "Tests")
+        #expect(engine.remainingSeconds == 1200)
+        #expect(engine.hold(id: "nope", reason: "x", seconds: 60) == nil)
+
+        // forgotten holds expire on their own
+        engine.expireHoldsForTesting()
+        #expect(!engine.isAwake)
+        #expect(engine.holds.isEmpty)
+        #expect(engine.remainingSeconds == nil)
+    }
+
+    @Test func holdExpiryOnlyDropsThatHold() {
+        let engine = ClamperlEngine(dryRun: true)
+        let a = engine.hold(reason: "Short", seconds: 60)!
+        engine.hold(reason: "Long", seconds: 3600)
+        engine.expireHoldsForTesting([a.id])
+        #expect(engine.trigger == .holds(["Long"]))
+        #expect(engine.remainingSeconds == 3600)
+    }
+
+    @Test func switchOffAndSafetyCutoffClearHolds() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.hold(reason: "Agent", seconds: 600)
+        engine.setMasterSwitch(false)
+        #expect(!engine.isAwake)
+        #expect(engine.holds.isEmpty)
+
+        engine.hold(reason: "Agent", seconds: 600)
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 5, isOnACPower: false))
+        #expect(!engine.isAwake)
+        #expect(engine.holds.isEmpty)
+        #expect(engine.safetyNoticeKind == .lowBattery(5))
+        #expect(engine.hold(reason: "Agent", seconds: 600) == nil)
+    }
+
+    @Test func manualSessionTakesPriorityThenHandsBackToHolds() {
+        let engine = ClamperlEngine(dryRun: true)
+        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
+        engine.applyActiveApprovedApps([app])
+        engine.hold(reason: "Build", seconds: 3600)
+        #expect(engine.trigger == .holds(["Build"]))
+
+        engine.startManualSession(duration: .min30)
+        #expect(engine.trigger == .manual(.min30))
+        #expect(engine.remainingSeconds == 1800)
+
+        engine.expireTimerForTesting()
+        #expect(engine.trigger == .holds(["Build"]))
+        #expect(engine.remainingSeconds == 3600)
+
+        engine.expireHoldsForTesting()
+        #expect(engine.trigger == .approvedApps(["Agent"]))
+        #expect(engine.remainingSeconds == nil)
+    }
+
+    @Test func mcpHoldTools() throws {
         let engine = ClamperlEngine(dryRun: true)
         let server = MCPServer(engine: engine)
 
-        #expect(try mcpTool(server, "extend_session", ["minutes": 10])["isError"] as? Bool == true)
+        #expect(try mcpTool(server, "hold_awake")["isError"] as? Bool == true)
+        #expect(try mcpTool(server, "hold_awake", ["minutes": 0])["isError"] as? Bool == true)
+        #expect(try mcpTool(server, "hold_awake", ["minutes": 5, "hold_id": "nope"])["isError"] as? Bool == true)
 
-        #expect(try mcpTool(server, "start_session", ["duration": "2h"])["isError"] as? Bool == false)
-        #expect(engine.trigger == .manual(.hour2))
-        #expect(server.status()["duration"] as? String == "2h")
-        #expect(server.status()["remainingSeconds"] as? Int == 7200)
+        #expect(try mcpTool(server, "hold_awake", ["minutes": 30, "reason": "Tests"])["isError"] as? Bool == false)
+        #expect(try mcpTool(server, "hold_awake", ["minutes": 90, "reason": "Build"])["isError"] as? Bool == false)
+        let ids = engine.holds.map(\.id)
+        #expect(ids.count == 2)
 
-        #expect(try mcpTool(server, "extend_session", ["minutes": 30])["isError"] as? Bool == false)
-        #expect(engine.remainingSeconds == 9000)
+        let status = server.status()
+        #expect(status["trigger"] as? String == "holds")
+        let holds = try #require(status["holds"] as? [[String: Any]])
+        #expect(holds.compactMap { $0["reason"] as? String } == ["Tests", "Build"])
 
-        #expect(try mcpTool(server, "start_session", ["duration": "5y"])["isError"] as? Bool == true)
-        #expect(try mcpTool(server, "extend_session", ["minutes": 0])["isError"] as? Bool == true)
+        #expect(try mcpTool(server, "hold_awake", ["minutes": 120, "hold_id": ids[0]])["isError"] as? Bool == false)
+        #expect(engine.remainingSeconds == 7200)
 
-        let status = try mcpTool(server, "get_status")
-        let content = try #require(status["content"] as? [[String: Any]])
-        let text = try #require(content.last?["text"] as? String)
-        let decoded = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
-        #expect(decoded["awake"] as? Bool == true)
-        #expect(decoded["trigger"] as? String == "manual")
+        let released = try mcpTool(server, "release_hold", ["hold_id": ids[0]])
+        let text = try #require((released["content"] as? [[String: Any]])?.first?["text"] as? String)
+        #expect(text.contains("1 other hold"))
+        #expect(engine.isAwake)
 
-        _ = try mcpTool(server, "stop_session")
+        _ = try mcpTool(server, "release_hold", ["hold_id": ids[1]])
         #expect(!engine.isAwake)
+        // releasing twice is harmless
+        #expect(try mcpTool(server, "release_hold", ["hold_id": ids[1]])["isError"] as? Bool == false)
+
         let unknown = try mcpCall(server, [
             "jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": ["name": "nope"],
         ])
         #expect((unknown["error"] as? [String: Any])?["code"] as? Int == -32602)
     }
 
-    @Test func mcpStopLeavesApprovedAppAutoAwake() throws {
-        let engine = ClamperlEngine(dryRun: true)
-        let server = MCPServer(engine: engine)
-        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
-
-        engine.applyActiveApprovedApps([app])
-        _ = try mcpTool(server, "start_session", ["duration": "indefinite"])
-        #expect(engine.trigger == .manual(.indefinite))
-
-        _ = try mcpTool(server, "stop_session")
-        #expect(engine.trigger == .approvedApps(["Agent"]))
-        #expect(!engine.isAutoAwakePausedForApps)
-    }
-
-    @Test func mcpStartBlockedByLowBattery() throws {
+    @Test func mcpHoldBlockedByLowBattery() throws {
         let engine = ClamperlEngine(dryRun: true)
         let server = MCPServer(engine: engine)
         engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 5, isOnACPower: false))
 
-        let result = try mcpTool(server, "start_session")
-        #expect(result["isError"] as? Bool == true)
+        #expect(try mcpTool(server, "hold_awake", ["minutes": 30])["isError"] as? Bool == true)
         #expect(!engine.isAwake)
+        #expect(engine.holds.isEmpty)
     }
 
     // nonisolated so the main actor stays free for the server's main-queue hop

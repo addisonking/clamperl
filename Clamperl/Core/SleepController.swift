@@ -110,6 +110,8 @@ final class SleepController {
     func emergencyRestore() {
         isClamshellOverrideActive = false
         release()
+        // a second instance (dev build, mcp smoke test) quitting must not yank the menu bar app's lid override
+        guard !PrivilegedPmset.isOwnedByAnotherInstance(Self.markerURL) else { return }
         if hasPasswordlessPmset {
             if PrivilegedPmset.setSync(Self.disableSleepKey, false) {
                 PrivilegedPmset.removeMarker(Self.markerURL)

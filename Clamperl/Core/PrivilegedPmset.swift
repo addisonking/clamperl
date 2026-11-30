@@ -116,11 +116,15 @@ enum PrivilegedPmset {
     /// Leaves it alone while another Clamperl still owns it, since every engine (tests, snapshot renders,
     /// a second dev build) runs this on init and would otherwise yank the lid override out from under the menu bar app.
     nonisolated static func recoverStale(_ key: String, marker: URL) {
-        guard FileManager.default.fileExists(atPath: marker.path) else { return }
-        if let owner = markerOwner(marker), isLiveClamperl(owner) { return }
+        guard FileManager.default.fileExists(atPath: marker.path), !isOwnedByAnotherInstance(marker) else { return }
         if setSync(key, false) {
             removeMarker(marker)
         }
+    }
+
+    nonisolated static func isOwnedByAnotherInstance(_ marker: URL) -> Bool {
+        guard let owner = markerOwner(marker) else { return false }
+        return isLiveClamperl(owner)
     }
 
     nonisolated static func markerOwner(_ url: URL) -> pid_t? {
