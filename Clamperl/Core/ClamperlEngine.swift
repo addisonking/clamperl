@@ -282,22 +282,13 @@ final class ClamperlEngine {
 
     var isAwake: Bool { trigger.isActive }
 
-    // paused by the user while an approved app could otherwise keep the mac awake right now
+    // paused by the user; stays true on battery so the row can offer Resume instead of vanishing
     var isAutoAwakePausedForApps: Bool {
-        isAutoAwakePaused && canAutoAwakeForApps
-    }
-
-    // what the master toggle shows: the user's own session or auto-awake, never agent holds
-    var isUserKeepingAwake: Bool {
-        isManualSession || areAppsKeepingAwake
+        isAutoAwakePaused && watchApprovedApps && !activeApprovedApps.isEmpty
     }
 
     var areAppsKeepingAwake: Bool {
         !isAutoAwakePaused && canAutoAwakeForApps
-    }
-
-    var canExtendTimer: Bool {
-        isManualSession && manualEndDate != nil && (remainingSeconds ?? 0) < Self.maxManualDurationSeconds
     }
 
     var menuBarIcon: MenuBarIcon {
@@ -306,33 +297,6 @@ final class ClamperlEngine {
         // only apps on their unplug grace are left keeping it awake
         if !isManualSession && holds.isEmpty && isInUnplugGrace { return .aboutToSleep }
         return .awake
-    }
-
-    var menuBarTimerText: String? {
-        // only a timer the user set; agent holds and app grace aren't theirs, so they'd show up out of nowhere
-        guard isManualSession, manualEndDate != nil, let secs = remainingSeconds, secs > 0 else { return nil }
-        if secs < 60 {
-            return "\(secs)s"
-        }
-        let totalMins = Int(ceil(Double(secs) / 60.0))
-        let hours = totalMins / 60
-        let mins = totalMins % 60
-        if hours > 0 {
-            return mins > 0 ? "\(hours)h\(mins)m" : "\(hours)h"
-        }
-        return "\(mins)m"
-    }
-
-    var formattedCountdown: String? {
-        guard let rawSecs = remainingSeconds else { return nil }
-        let secs = max(0, rawSecs)
-        let hours = secs / 3600
-        let mins = (secs % 3600) / 60
-        let rem = secs % 60
-        if hours > 0 {
-            return String(format: "%dh %02dm", hours, mins)
-        }
-        return String(format: "%d:%02d", mins, rem)
     }
 
     private var canAutoAwakeForApps: Bool {

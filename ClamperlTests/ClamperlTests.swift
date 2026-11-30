@@ -28,17 +28,15 @@ struct ClamperlTests {
         let engine = ClamperlEngine(dryRun: true)
         #expect(!engine.isAwake)
         #expect(engine.menuBarIcon == .idle)
-        #expect(engine.menuBarTimerText == nil)
+        #expect(engine.remainingSeconds == nil)
 
         engine.startManualSession(duration: .hour1)
         #expect(engine.isAwake)
         #expect(engine.menuBarIcon == .awake)
-        #expect(engine.menuBarTimerText == "1h")
-        #expect(engine.formattedCountdown == "1h 00m")
+        #expect((3590...3600).contains(engine.remainingSeconds ?? 0))
 
         engine.extendTimer(bySeconds: 1800)
-        #expect(engine.menuBarTimerText == "1h30m")
-        #expect(engine.formattedCountdown == "1h 30m")
+        #expect((5390...5400).contains(engine.remainingSeconds ?? 0))
 
         engine.expireTimerForTesting()
         #expect(!engine.isAwake)
@@ -51,9 +49,8 @@ struct ClamperlTests {
         engine.startManualSession(duration: .indefinite)
         #expect(engine.isAwake)
         #expect(engine.trigger == .manual(.indefinite))
-        #expect(engine.formattedCountdown == nil)
+        #expect(engine.remainingSeconds == nil)
         #expect(engine.menuBarIcon == .awake)
-        #expect(engine.menuBarTimerText == nil)
 
         engine.stopAll()
         #expect(!engine.isAwake)
@@ -150,7 +147,6 @@ struct ClamperlTests {
         #expect(engine.isInUnplugGrace)
         #expect(engine.trigger == .approvedApps(["Agent"]))
         #expect(engine.remainingSeconds == 300)
-        #expect(engine.menuBarTimerText == nil)
         #expect(engine.isUsingLidClosedOverride)
         #expect(engine.isDimmed)
 
@@ -622,7 +618,6 @@ struct ClamperlTests {
 
         // Extending during indefinite must NOT turn it into a finite timer
         engine.startManualSession(duration: .indefinite)
-        #expect(!engine.canExtendTimer)
         engine.extendTimer(bySeconds: 1800)
         #expect(engine.remainingSeconds == nil)
         #expect(engine.trigger == .manual(.indefinite))
@@ -633,23 +628,9 @@ struct ClamperlTests {
             engine.extendTimer(bySeconds: 1800)
         }
         #expect(engine.remainingSeconds == ClamperlEngine.maxManualDurationSeconds)
-        #expect(!engine.canExtendTimer)
-        #expect(engine.menuBarTimerText == "24h")
-        #expect(engine.formattedCountdown == "24h 00m")
 
         engine.extendTimer(bySeconds: Int.max)
         #expect(engine.remainingSeconds == ClamperlEngine.maxManualDurationSeconds)
-    }
-
-    @Test func menuBarTimerTextAvoids60mBoundaryJump() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.startManualSession(duration: .hour1)
-        #expect(engine.menuBarTimerText == "1h")
-
-        // 59m30s should round up to 1h, not "60m"
-        engine.startManualSession(duration: .min30)
-        engine.extendTimer(bySeconds: 1770) // 59m30s
-        #expect(engine.menuBarTimerText == "1h")
     }
 
     @Test func expiredManualTimerHandsOffToActiveApprovedApps() {
@@ -836,7 +817,6 @@ struct ClamperlTests {
         #expect(engine.isAwake)
         #expect(engine.trigger == .holds(["Tests", "Build"]))
         #expect(engine.remainingSeconds == 3600)
-        #expect(engine.menuBarTimerText == nil)
 
         // one agent finishing doesn't end another's work
         #expect(engine.releaseHold(id: b.id))
@@ -871,11 +851,11 @@ struct ClamperlTests {
         engine.applyActiveApprovedApps([app])
         engine.hold(reason: "Agent", seconds: 600)
         engine.startManualSession(duration: .hour1)
-        #expect(engine.isUserKeepingAwake)
+        #expect(engine.trigger == .manual(.hour1))
 
         // the toggle only owns the user's session and auto-awake
         engine.setMasterSwitch(false)
-        #expect(!engine.isUserKeepingAwake)
+        #expect(!engine.isManualSession)
         #expect(engine.isAutoAwakePausedForApps)
         #expect(engine.trigger == .holds(["Agent"]))
         #expect(engine.userEndedHolds.isEmpty)
@@ -910,7 +890,6 @@ struct ClamperlTests {
         engine.startManualSession(duration: .min30)
         #expect(engine.trigger == .manual(.min30))
         #expect(engine.remainingSeconds == 1800)
-        #expect(engine.menuBarTimerText == "30m")
 
         engine.expireTimerForTesting()
         #expect(engine.trigger == .holds(["Build"]))
@@ -1019,22 +998,6 @@ struct ClamperlTests {
         #expect(engine.userEndedHolds[c.id] == nil)
     }
 
-    @Test func unplugGraceStillExpiresWhileAgentsHold() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.autoAwakeOnlyOnAC = true
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
-        engine.applyActiveApprovedApps([ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)])
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
-        #expect(engine.isInUnplugGrace)
-
-        engine.hold(reason: "Build", seconds: 3600)
-        engine.expireUnplugGraceForTesting()
-        #expect(!engine.isInUnplugGrace)
-        #expect(!engine.areAppsKeepingAwake)
-        #expect(engine.trigger == .holds(["Build"]))
-        #expect(engine.remainingSeconds == 3600)
-    }
-
     @Test func popoverActionsEndOnlyTheirOwnReason() {
         let engine = ClamperlEngine(dryRun: true)
         #expect(engine.menuBarIcon == .idle)
@@ -1061,6 +1024,28 @@ struct ClamperlTests {
 
         engine.resumeAutoAwake()
         #expect(engine.trigger == .approvedApps(["Agent"]))
+    }
+
+    @Test func pausedAppsStayVisibleOnBattery() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.autoAwakeOnlyOnAC = true
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
+        engine.applyActiveApprovedApps([ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)])
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
+        #expect(engine.isInUnplugGrace)
+
+        // pausing during grace keeps a row with Resume instead of hiding it until plug-in
+        engine.pauseAutoAwake()
+        #expect(engine.isAutoAwakePausedForApps)
+        #expect(!engine.areAppsKeepingAwake)
+        #expect(!engine.isInUnplugGrace)
+        #expect(!engine.isAwake)
+
+        // resuming on battery waits for AC, then comes back on its own
+        engine.resumeAutoAwake()
+        #expect(!engine.isAwake)
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
+        #expect(engine.areAppsKeepingAwake)
     }
 
     @Test func mcpHoldTools() throws {

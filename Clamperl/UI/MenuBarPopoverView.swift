@@ -49,6 +49,8 @@ struct MenuBarPopoverView: View {
                     .opacity(engine.isManualSession ? 0 : 1)
                     .scaleEffect(engine.isManualSession ? 0.97 : 1)
                     .allowsHitTesting(!engine.isManualSession)
+                    .disabled(engine.isManualSession)
+                    .accessibilityHidden(engine.isManualSession)
 
                     SourceRow(title: "You", detail: "until you stop", tooltip: "You're keeping your Mac awake until you stop it", removeHelp: "Stop keeping awake", remove: engine.endManualSession) {
                         Image(systemName: "person.fill")
@@ -58,6 +60,8 @@ struct MenuBarPopoverView: View {
                     .opacity(engine.isManualSession ? 1 : 0)
                     .offset(y: engine.isManualSession ? 0 : 3)
                     .allowsHitTesting(engine.isManualSession)
+                    .disabled(!engine.isManualSession)
+                    .accessibilityHidden(!engine.isManualSession)
                 }
                 .frame(height: 28)
                 .padding(.top, hasOtherSources ? 4 : 0)
@@ -95,7 +99,12 @@ struct MenuBarPopoverView: View {
 
                 VStack(spacing: 6) {
                     if !engine.hasPasswordlessPmset {
-                        actionRow("Lid-closed helper not set up", systemImage: "laptopcomputer", button: "Set Up") {
+                        actionRow(
+                            "Lid-closed helper",
+                            subtitle: "Not set up",
+                            systemImage: "laptopcomputer",
+                            button: "Set Up"
+                        ) {
                             engine.installClamshellHelper()
                         }
                     }
@@ -161,7 +170,7 @@ struct MenuBarPopoverView: View {
         let shownHolds = engine.holds.prefix(4)
         ForEach(Array(shownHolds)) { hold in
             SourceRow(
-                title: hold.reason.prefix(1).uppercased() + hold.reason.dropFirst(),
+                title: hold.reason,
                 tooltip: "An agent is keeping your Mac awake until it's done (\(Self.latest(hold.expiresAt)) at the latest)",
                 removeHelp: "Stop keeping awake for this agent",
                 remove: { engine.releaseHoldFromMenu(id: hold.id) }
@@ -208,6 +217,7 @@ struct MenuBarPopoverView: View {
 
     private func actionRow(
         _ title: String,
+        subtitle: String? = nil,
         systemImage: String,
         button: String,
         isDisabled: Bool = false,
@@ -216,9 +226,15 @@ struct MenuBarPopoverView: View {
         HStack(spacing: 6) {
             Image(systemName: systemImage)
                 .foregroundStyle(.secondary)
-            Text(title)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .lineLimit(1)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
             Spacer(minLength: 4)
             Button(button, action: action)
                 .buttonStyle(.glass)
@@ -242,9 +258,9 @@ private struct SourceRow<Icon: View>: View {
     @FocusState private var isRemoveFocused: Bool
     @Environment(\.colorSchemeContrast) private var contrast
 
-    // hover-only would hide it from keyboard users and low-vision setups
+    // hover-only would hide it from keyboard users and low-vision setups; tabbing to ✕ reveals it
     private var showsRemove: Bool {
-        isHovered || isRemoveFocused || contrast == .increased || NSApp.isFullKeyboardAccessEnabled
+        isHovered || isRemoveFocused || contrast == .increased
     }
 
     var body: some View {
@@ -283,6 +299,9 @@ private struct SourceRow<Icon: View>: View {
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .help(tooltip)
+        .contextMenu {
+            Button(removeHelp, systemImage: "xmark.circle", action: remove)
+        }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Remove", remove)
     }
