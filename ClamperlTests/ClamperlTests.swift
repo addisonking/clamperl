@@ -939,6 +939,34 @@ struct ClamperlTests {
         #expect((1...300).contains(grace.remainingSeconds ?? 0))
     }
 
+    @Test func unplugGraceStartsEvenWhileAnAgentHolds() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.autoAwakeOnlyOnAC = true
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
+        engine.applyActiveApprovedApps([ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)])
+        let hold = engine.hold(reason: "Build", seconds: 3600)!
+        #expect(engine.trigger == .holds(["Build"]))
+
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
+        #expect(engine.isInUnplugGrace)
+
+        // the agent finishing doesn't cut the app's grace short
+        engine.releaseHold(id: hold.id)
+        #expect(engine.trigger == .approvedApps(["Agent"]))
+    }
+
+    @Test func pluggingInResumesPausedAutoAwake() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.autoAwakeOnlyOnAC = false
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
+        engine.applyActiveApprovedApps([ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)])
+        engine.setMasterSwitch(false)
+        #expect(!engine.isAwake)
+
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
+        #expect(engine.trigger == .approvedApps(["Agent"]))
+    }
+
     @Test func mcpHoldTools() throws {
         let engine = ClamperlEngine(dryRun: true)
         let server = MCPServer(engine: engine)

@@ -587,22 +587,18 @@ final class ClamperlEngine {
     // MARK: - Core Safety & Power Rules
 
     private func handlePowerTransition(from previous: PowerSnapshot, to next: PowerSnapshot) {
-        let wasApprovedAppsActive: Bool
-        if case .approvedApps = trigger {
-            wasApprovedAppsActive = true
-        } else {
-            wasApprovedAppsActive = false
-        }
+        // whether apps were keeping it awake, even if a hold or session was the one shown
+        let wereAppsKeepingAwake = watchApprovedApps && !activeApprovedApps.isEmpty && !isAutoAwakePaused
 
         power = next
 
         if next.isOnACPower {
             clearUnplugGrace()
-            // plugging in is a fresh "go" signal for AC-only auto-awake, so drop any stale pause
-            if !previous.isOnACPower && autoAwakeOnlyOnAC {
+            // plugging in is a fresh "go" signal for auto-awake, so drop any stale pause
+            if !previous.isOnACPower {
                 isAutoAwakePaused = false
             }
-        } else if previous.isOnACPower && autoAwakeOnlyOnAC && wasApprovedAppsActive && !isManualSession && unplugGraceMinutes > 0 {
+        } else if previous.isOnACPower && autoAwakeOnlyOnAC && wereAppsKeepingAwake && !isManualSession && unplugGraceMinutes > 0 {
             startUnplugGrace()
         }
 
