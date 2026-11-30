@@ -899,6 +899,25 @@ struct ClamperlTests {
         #expect(engine.remainingSeconds == nil)
     }
 
+    @Test func unplugGraceStillExpiresWhileAgentsHold() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.autoAwakeOnlyOnAC = true
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
+        engine.applyActiveApprovedApps([ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)])
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
+        #expect(engine.isInUnplugGrace)
+
+        engine.hold(reason: "Build", seconds: 3600)
+        engine.expireUnplugGraceForTesting()
+        #expect(!engine.isInUnplugGrace)
+        #expect(engine.trigger == .holds(["Build"]))
+        #expect(engine.remainingSeconds == 3600)
+
+        // once the hold ends, the apps don't come back on battery
+        engine.expireHoldsForTesting()
+        #expect(!engine.isAwake)
+    }
+
     @Test func mcpHoldTools() throws {
         let engine = ClamperlEngine(dryRun: true)
         let server = MCPServer(engine: engine)

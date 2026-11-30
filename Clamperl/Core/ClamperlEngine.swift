@@ -776,19 +776,19 @@ final class ClamperlEngine {
         }
         guard !isManualSession else { return }
 
-        if let end = latestHoldEnd {
-            remainingSeconds = max(1, Int(end.timeIntervalSinceNow.rounded(.up)))
-            return
-        }
-
+        // grace has to expire even while a hold owns the countdown
         if let graceEnd = unplugGraceEndDate {
             let rawLeft = graceEnd.timeIntervalSinceNow.rounded(.up)
             if !rawLeft.isFinite || rawLeft <= 0 {
                 clearUnplugGrace()
                 reevaluate()
-            } else {
+            } else if holds.isEmpty {
                 remainingSeconds = Int(rawLeft)
             }
+        }
+
+        if let end = latestHoldEnd {
+            remainingSeconds = max(1, Int(end.timeIntervalSinceNow.rounded(.up)))
         }
     }
 
