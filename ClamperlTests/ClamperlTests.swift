@@ -377,6 +377,7 @@ struct ClamperlTests {
         try "\(other.processIdentifier)\n".write(to: marker, atomically: true, encoding: .utf8)
         #expect(PrivilegedPmset.markerOwner(marker) == other.processIdentifier)
         #expect(PrivilegedPmset.isLiveClamperl(other.processIdentifier))
+        #expect(PrivilegedPmset.isOwnedByAnotherInstance(marker))
 
         // ourselves, unrelated processes, and dead pids are all fair game for recovery
         #expect(!PrivilegedPmset.isLiveClamperl(getpid()))
@@ -384,6 +385,8 @@ struct ClamperlTests {
         other.terminate()
         other.waitUntilExit()
         #expect(!PrivilegedPmset.isLiveClamperl(other.processIdentifier))
+        #expect(!PrivilegedPmset.isOwnedByAnotherInstance(marker))
+        #expect(!PrivilegedPmset.isOwnedByAnotherInstance(dir.appendingPathComponent("missing")))
     }
 
     @Test func lowBatteryCutoffSleepsAndClearsNoticeOnAC() {
@@ -778,5 +781,190 @@ struct ClamperlTests {
         #expect(!UpdateChecker.isValidSignature(sig, for: Data("tampered".utf8), publicKey: pub))
         #expect(!UpdateChecker.isValidSignature(sig, for: zip))
         #expect(!UpdateChecker.isValidSignature("garbage", for: zip, publicKey: pub))
+    }
+
+    private func mcpCall(_ server: MCPServer, _ message: [String: Any]) throws -> [String: Any] {
+        let line = try JSONSerialization.data(withJSONObject: message)
+        let reply = try #require(server.handle(line))
+        return try #require(try JSONSerialization.jsonObject(with: reply) as? [String: Any])
+    }
+
+    private func mcpTool(_ server: MCPServer, _ name: String, _ arguments: [String: Any] = [:]) throws -> [String: Any] {
+        let reply = try mcpCall(server, [
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": ["name": name, "arguments": arguments],
+        ])
+        return try #require(reply["result"] as? [String: Any])
+    }
+
+    @Test func mcpHandshakeAndToolList() throws {
+        let server = MCPServer(engine: ClamperlEngine(dryRun: true), version: "9.9.9")
+
+        let initReply = try mcpCall(server, [
+            "jsonrpc": "2.0", "id": "a", "method": "initialize",
+            "params": ["protocolVersion": "2025-03-26", "capabilities": [:], "clientInfo": ["name": "test", "version": "1"]],
+        ])
+        #expect(initReply["id"] as? String == "a")
+        let result = try #require(initReply["result"] as? [String: Any])
+        #expect(result["protocolVersion"] as? String == "2025-03-26")
+        #expect((result["serverInfo"] as? [String: Any])?["version"] as? String == "9.9.9")
+
+        // notifications get no reply
+        let note = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "method": "notifications/initialized"])
+        #expect(server.handle(note) == nil)
+
+        let list = try mcpCall(server, ["jsonrpc": "2.0", "id": 2, "method": "tools/list"])
+        let tools = try #require((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        #expect(tools.compactMap { $0["name"] as? String } == ["get_status", "hold_awake", "release_hold"])
+
+        let unknown = try mcpCall(server, ["jsonrpc": "2.0", "id": 3, "method": "resources/list"])
+        #expect((unknown["error"] as? [String: Any])?["code"] as? Int == -32601)
+
+        let garbage = try #require(server.handle(Data("not json".utf8)))
+        let parsed = try #require(try JSONSerialization.jsonObject(with: garbage) as? [String: Any])
+        #expect((parsed["error"] as? [String: Any])?["code"] as? Int == -32700)
+    }
+
+    @Test func holdsKeepAwakeUntilEveryOneIsGone() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.autoAwakeOnlyOnAC = true
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
+
+        // holds work on battery even with AC-only auto-awake
+        let a = engine.hold(reason: "Tests", seconds: 600)!
+        let b = engine.hold(reason: "Build", seconds: 3600)!
+        #expect(engine.isAwake)
+        #expect(engine.trigger == .holds(["Tests", "Build"]))
+        #expect(engine.remainingSeconds == 3600)
+
+        // one agent finishing doesn't end another's work
+        #expect(engine.releaseHold(id: b.id))
+        #expect(engine.trigger == .holds(["Tests"]))
+        #expect(engine.remainingSeconds == 600)
+        #expect(!engine.releaseHold(id: b.id))
+
+        // re-holding with an id extends that hold
+        #expect(engine.hold(id: a.id, reason: "", seconds: 1200)?.reason == "Tests")
+        #expect(engine.remainingSeconds == 1200)
+        #expect(engine.hold(id: "nope", reason: "x", seconds: 60) == nil)
+
+        // forgotten holds expire on their own
+        engine.expireHoldsForTesting()
+        #expect(!engine.isAwake)
+        #expect(engine.holds.isEmpty)
+        #expect(engine.remainingSeconds == nil)
+    }
+
+    @Test func holdExpiryOnlyDropsThatHold() {
+        let engine = ClamperlEngine(dryRun: true)
+        let a = engine.hold(reason: "Short", seconds: 60)!
+        engine.hold(reason: "Long", seconds: 3600)
+        engine.expireHoldsForTesting([a.id])
+        #expect(engine.trigger == .holds(["Long"]))
+        #expect(engine.remainingSeconds == 3600)
+    }
+
+    @Test func switchOffAndSafetyCutoffClearHolds() {
+        let engine = ClamperlEngine(dryRun: true)
+        engine.hold(reason: "Agent", seconds: 600)
+        engine.setMasterSwitch(false)
+        #expect(!engine.isAwake)
+        #expect(engine.holds.isEmpty)
+
+        engine.hold(reason: "Agent", seconds: 600)
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 5, isOnACPower: false))
+        #expect(!engine.isAwake)
+        #expect(engine.holds.isEmpty)
+        #expect(engine.safetyNoticeKind == .lowBattery(5))
+        #expect(engine.hold(reason: "Agent", seconds: 600) == nil)
+    }
+
+    @Test func manualSessionTakesPriorityThenHandsBackToHolds() {
+        let engine = ClamperlEngine(dryRun: true)
+        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
+        engine.applyActiveApprovedApps([app])
+        engine.hold(reason: "Build", seconds: 3600)
+        #expect(engine.trigger == .holds(["Build"]))
+
+        engine.startManualSession(duration: .min30)
+        #expect(engine.trigger == .manual(.min30))
+        #expect(engine.remainingSeconds == 1800)
+
+        engine.expireTimerForTesting()
+        #expect(engine.trigger == .holds(["Build"]))
+        #expect(engine.remainingSeconds == 3600)
+
+        engine.expireHoldsForTesting()
+        #expect(engine.trigger == .approvedApps(["Agent"]))
+        #expect(engine.remainingSeconds == nil)
+    }
+
+    @Test func mcpHoldTools() throws {
+        let engine = ClamperlEngine(dryRun: true)
+        let server = MCPServer(engine: engine)
+
+        #expect(try mcpTool(server, "hold_awake")["isError"] as? Bool == true)
+        #expect(try mcpTool(server, "hold_awake", ["minutes": 0])["isError"] as? Bool == true)
+        #expect(try mcpTool(server, "hold_awake", ["minutes": 5, "hold_id": "nope"])["isError"] as? Bool == true)
+
+        #expect(try mcpTool(server, "hold_awake", ["minutes": 30, "reason": "Tests"])["isError"] as? Bool == false)
+        #expect(try mcpTool(server, "hold_awake", ["minutes": 90, "reason": "Build"])["isError"] as? Bool == false)
+        let ids = engine.holds.map(\.id)
+        #expect(ids.count == 2)
+
+        let status = server.status()
+        #expect(status["trigger"] as? String == "holds")
+        let holds = try #require(status["holds"] as? [[String: Any]])
+        #expect(holds.compactMap { $0["reason"] as? String } == ["Tests", "Build"])
+
+        #expect(try mcpTool(server, "hold_awake", ["minutes": 120, "hold_id": ids[0]])["isError"] as? Bool == false)
+        #expect(engine.remainingSeconds == 7200)
+
+        let released = try mcpTool(server, "release_hold", ["hold_id": ids[0]])
+        let text = try #require((released["content"] as? [[String: Any]])?.first?["text"] as? String)
+        #expect(text.contains("1 other hold"))
+        #expect(engine.isAwake)
+
+        _ = try mcpTool(server, "release_hold", ["hold_id": ids[1]])
+        #expect(!engine.isAwake)
+        // releasing twice is harmless
+        #expect(try mcpTool(server, "release_hold", ["hold_id": ids[1]])["isError"] as? Bool == false)
+
+        let unknown = try mcpCall(server, [
+            "jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": ["name": "nope"],
+        ])
+        #expect((unknown["error"] as? [String: Any])?["code"] as? Int == -32602)
+    }
+
+    @Test func mcpHoldBlockedByLowBattery() throws {
+        let engine = ClamperlEngine(dryRun: true)
+        let server = MCPServer(engine: engine)
+        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 5, isOnACPower: false))
+
+        #expect(try mcpTool(server, "hold_awake", ["minutes": 30])["isError"] as? Bool == true)
+        #expect(!engine.isAwake)
+        #expect(engine.holds.isEmpty)
+    }
+
+    // nonisolated so the main actor stays free for the server's main-queue hop
+    @Test nonisolated func mcpSocketRoundTrip() async throws {
+        let path = NSTemporaryDirectory() + "clamperl-\(UUID().uuidString.prefix(8)).sock"
+        let handler = await MainActor.run { MCPServer(engine: ClamperlEngine(dryRun: true)) }
+        let server = try #require(MCPSocketServer(handler: handler, path: path))
+        defer { server.stop() }
+        // a second instance must not steal a live socket
+        #expect(MCPSocketServer(handler: handler, path: path) == nil)
+
+        let fd = try #require(MCPSocket.connect(to: path))
+        defer { close(fd) }
+        #expect(MCPSocket.writeAll(fd, Data("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n".utf8)))
+
+        var chunk = [UInt8](repeating: 0, count: 1024)
+        let n = read(fd, &chunk, chunk.count)
+        try #require(n > 0)
+        #expect(chunk[n - 1] == 0x0A)
+        let reply = try #require(try JSONSerialization.jsonObject(with: Data(chunk[0..<n])) as? [String: Any])
+        #expect(reply["id"] as? Int == 7)
+        #expect(reply["result"] as? [String: Any] != nil)
     }
 }

@@ -65,7 +65,9 @@ final class BrightnessController {
             }
         }
 
-        if let currentKb = currentKeyboardBrightness() {
+        // a closed lid makes macOS switch the keys off and read back 0 while it keeps the user's level to bring
+        // back on open, so dimming from a 0 read (e.g. unplugging a dock with the lid shut) would overwrite that level
+        if let currentKb = currentKeyboardBrightness(), currentKb > 0 {
             savedKeyboardBrightness = currentKb
             setKeyboardBrightness(min(max(keyboardTarget, 0), 1))
             dimmedAny = true
