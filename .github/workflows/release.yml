@@ -26,7 +26,7 @@ concurrency:
 jobs:
   test-and-draft:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-latest
+    runs-on: xcode-27 # macOS 27 image, the tests need the 27 deployment target
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
