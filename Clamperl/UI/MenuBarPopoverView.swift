@@ -276,23 +276,30 @@ private struct SourceRow<Icon: View>: View {
                     .fixedSize()
             }
             Spacer(minLength: 4)
-            if let trailing {
-                trailing
-                    .fixedSize()
+            HStack(spacing: 0) {
+                if let trailing {
+                    trailing
+                        .fixedSize()
+                }
+                // collapsed (not removed) so the timer sits flush right but ✕ stays focusable
+                Button(action: remove) {
+                    Label("Remove", systemImage: "xmark.circle.fill")
+                        .labelStyle(.iconOnly)
+                        // same glyph, bigger hit area
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(.secondary)
+                .focused($isRemoveFocused)
+                .help(removeHelp)
+                .padding(.leading, showsRemove ? 6 : 0)
+                .frame(width: showsRemove ? 30 : 0, alignment: .trailing)
+                .clipped()
+                .opacity(showsRemove ? 1 : 0)
             }
-            Button(action: remove) {
-                Label("Remove", systemImage: "xmark.circle.fill")
-                    .labelStyle(.iconOnly)
-                    // same glyph, bigger hit area
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .symbolRenderingMode(.hierarchical)
-            .foregroundStyle(.secondary)
-            .focused($isRemoveFocused)
-            .help(removeHelp)
-            .opacity(showsRemove ? 1 : 0)
+            .animation(.snappy(duration: 0.18), value: showsRemove)
         }
         .font(.system(size: 12))
         .frame(height: 24)
