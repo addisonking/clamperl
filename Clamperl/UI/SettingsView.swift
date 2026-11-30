@@ -59,6 +59,8 @@ struct SettingsView: View {
 
                 Toggle("Dim display & keyboard on lid close", isOn: $engine.smartDimming)
 
+                Toggle("Mute speakers on lid close", isOn: $engine.muteSpeakersOnLidClose)
+
                 if engine.hasPasswordlessLowPower {
                     Toggle("Low Power Mode on lid close", isOn: $engine.lowPowerOnLidClose)
                 } else {

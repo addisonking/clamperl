@@ -20,9 +20,11 @@
 		4FBE6880BF55D8CC1ABF942B /* MenuBarIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A981B0F4322B6DA730AC9A3 /* MenuBarIcon.swift */; };
 		55D16DD6FD103488488316E9 /* MenuBarPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 194C90878E8862ED94C3D4CD /* MenuBarPopoverView.swift */; };
 		59A372201277BCD31C1BC3A2 /* ConfigStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BB036FF2F52B2DD2D7541F4 /* ConfigStore.swift */; };
+		60FF23FA54208618C4C81F41 /* SpeakerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 898E3727E7EDDD2F79EB91F0 /* SpeakerController.swift */; };
 		77EFE44B9969BC0879D4E978 /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2DB5D1A2FC726C8F952A27E7 /* AppKit.framework */; };
 		79405DCC99D9DB71FCB690CE /* AuditLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 058D63406F70DFC17C94EFB1 /* AuditLog.swift */; };
 		811F1ADB34AD373EE4F34E6D /* CrashReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EDB98A7C5F33D4E25DC17BB /* CrashReporter.swift */; };
+		865CC5C0A34C279E7735403F /* CoreAudio.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 06276553819A6DC23D672BBE /* CoreAudio.framework */; };
 		86EDC46B00BB8A744813290D /* LogsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88C9C313344D6145875B6D0A /* LogsSettingsView.swift */; };
 		9802E89DAD2A73C3AC9264DC /* PrivilegedPmset.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8689DD77870EAF12AF7AEC0F /* PrivilegedPmset.swift */; };
 		9CF96F9D3A517C0F5F3BE870 /* PowerMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = CED63225D908B2C045EBC6F1 /* PowerMonitor.swift */; };
@@ -49,6 +51,7 @@
 
 /* Begin PBXFileReference section */
 		058D63406F70DFC17C94EFB1 /* AuditLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditLog.swift; sourceTree = "<group>"; };
+		06276553819A6DC23D672BBE /* CoreAudio.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreAudio.framework; path = System/Library/Frameworks/CoreAudio.framework; sourceTree = SDKROOT; };
 		0AE914AA59CCC86FB8A46543 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		0EDB98A7C5F33D4E25DC17BB /* CrashReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReporter.swift; sourceTree = "<group>"; };
 		0F27C61582D1B83ED8117A90 /* UpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateChecker.swift; sourceTree = "<group>"; };
@@ -69,6 +72,7 @@
 		81A8D417BB73B17FC9E597C2 /* IOKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOKit.framework; path = System/Library/Frameworks/IOKit.framework; sourceTree = SDKROOT; };
 		8689DD77870EAF12AF7AEC0F /* PrivilegedPmset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivilegedPmset.swift; sourceTree = "<group>"; };
 		88C9C313344D6145875B6D0A /* LogsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogsSettingsView.swift; sourceTree = "<group>"; };
+		898E3727E7EDDD2F79EB91F0 /* SpeakerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeakerController.swift; sourceTree = "<group>"; };
 		AA3C0F7567EC2E6EABC75BD7 /* SnapshotRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotRenderer.swift; sourceTree = "<group>"; };
 		BDD28F379D8CC55310F79FA8 /* ServiceManagement.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ServiceManagement.framework; path = System/Library/Frameworks/ServiceManagement.framework; sourceTree = SDKROOT; };
 		C57678C3434C306815BB6E25 /* AppWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppWatcher.swift; sourceTree = "<group>"; };
@@ -87,6 +91,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				DF2FB8DD531197C75D28E753 /* IOKit.framework in Frameworks */,
+				865CC5C0A34C279E7735403F /* CoreAudio.framework in Frameworks */,
 				D3719DB88DA6F6C6AAC5EDCE /* ServiceManagement.framework in Frameworks */,
 				77EFE44B9969BC0879D4E978 /* AppKit.framework in Frameworks */,
 				D6BFA01A23A46AF77350A0B1 /* SwiftUI.framework in Frameworks */,
@@ -100,6 +105,7 @@
 			isa = PBXGroup;
 			children = (
 				2DB5D1A2FC726C8F952A27E7 /* AppKit.framework */,
+				06276553819A6DC23D672BBE /* CoreAudio.framework */,
 				81A8D417BB73B17FC9E597C2 /* IOKit.framework */,
 				BDD28F379D8CC55310F79FA8 /* ServiceManagement.framework */,
 				337B008154D3D9B510E953A3 /* SwiftUI.framework */,
@@ -175,6 +181,7 @@
 				CED63225D908B2C045EBC6F1 /* PowerMonitor.swift */,
 				8689DD77870EAF12AF7AEC0F /* PrivilegedPmset.swift */,
 				5D6601274FE12AA1E0FB9132 /* SleepController.swift */,
+				898E3727E7EDDD2F79EB91F0 /* SpeakerController.swift */,
 				0F27C61582D1B83ED8117A90 /* UpdateChecker.swift */,
 			);
 			path = Core;
@@ -311,6 +318,7 @@
 				36CD88FAA53CA4E53BF09320 /* SettingsView.swift in Sources */,
 				9D2705B58D7988C3423E8C99 /* SleepController.swift in Sources */,
 				A2E0336F131D446874B61791 /* SnapshotRenderer.swift in Sources */,
+				60FF23FA54208618C4C81F41 /* SpeakerController.swift in Sources */,
 				351C281BDC8FAF33CB7251C6 /* UpdateChecker.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

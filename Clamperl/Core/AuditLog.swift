@@ -25,6 +25,7 @@ struct AuditEvent: Codable, Sendable, Equatable {
         case safetySleep = "safety.sleep"
         case dimming = "dimming"
         case lowPower = "low.power"
+        case speakerMute = "speaker.mute"
         case lidOverride = "lid.override"
         case helper = "helper"
         case sample = "sample"

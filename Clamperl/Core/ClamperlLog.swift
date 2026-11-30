@@ -11,6 +11,7 @@ enum ClamperlLog {
     static let holds = Logger(subsystem: subsystem, category: "holds")
     static let sleep = Logger(subsystem: subsystem, category: "sleep")
     static let brightness = Logger(subsystem: subsystem, category: "brightness")
+    static let audio = Logger(subsystem: subsystem, category: "audio")
     static let mcp = Logger(subsystem: subsystem, category: "mcp")
     static let update = Logger(subsystem: subsystem, category: "update")
     static let crash = Logger(subsystem: subsystem, category: "crash")
