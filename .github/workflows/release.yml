@@ -1,87 +1,85 @@
 name: Release
 
-# builds an unsigned draft release; the maintainer signs and publishes it locally with
-# scripts/sign-release.sh so the update signing key never touches GitHub
+# every push to main tests, then (if there's a feat/fix/perf since the last release) builds a fresh
+# unsigned draft, replacing any older draft. scripts/release.sh signs and publishes it locally
+# so the update signing key never touches github
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
-        required: true
+        description: "Override the computed tag (e.g. v2.0.0)"
+        required: false
 
 permissions:
   contents: write
   id-token: write
   attestations: write
 
+# newest main wins; an older run's draft would just get replaced anyway
+concurrency:
+  group: release
+  cancel-in-progress: true
+
 jobs:
-  build-and-release:
+  test-and-draft:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-latest
+    runs-on: xcode-27 # macOS 27 image, the tests need the 27 deployment target
     env:
-      TAG_NAME: ${{ github.event.inputs.tag }}
-      XCODEGEN_VERSION: "2.49.0"
-      XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Validate tag
-        run: |
-          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "tag must look like v1.2.3" >&2
-            exit 1
-          fi
-
-      - name: Refuse to touch a published release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [[ "$(gh release view "$TAG_NAME" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" == "false" ]]; then
-            echo "$TAG_NAME is already published" >&2
-            exit 1
-          fi
-
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Check tag matches project version
+      - uses: ./.github/actions/setup
+
+      - name: Build and test
+        run: ./scripts/test.sh
+
+      - name: Pick version
+        id: version
+        env:
+          OVERRIDE: ${{ github.event.inputs.tag }}
         run: |
-          grep -q "MARKETING_VERSION: \"${TAG_NAME#v}\"" project.yml || {
-            echo "project.yml MARKETING_VERSION doesn't match $TAG_NAME" >&2
+          TAG="${OVERRIDE:-$(./scripts/next-version.sh)}"
+          if [[ -z "$TAG" ]]; then
+            echo "nothing releasable since $(git describe --tags --abbrev=0 --match 'v[0-9]*'), skipping the draft"
+            exit 0
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "tag must look like v1.2.3" >&2
             exit 1
-          }
-
-      - name: Select latest Xcode
-        run: |
-          LATEST_XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
-          echo "Using $LATEST_XCODE"
-          sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
-          xcodebuild -version
-
-      - name: Install pinned XcodeGen
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
-            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
-          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
-
-      - name: Generate Xcode project
-        run: xcodegen generate
+          fi
+          if [[ "$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" == "false" ]]; then
+            echo "$TAG is already published" >&2
+            exit 1
+          fi
+          echo "Drafting $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Build Clamperl (Release)
+        if: steps.version.outputs.tag
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           xcodebuild \
             -project Clamperl.xcodeproj \
             -scheme Clamperl \
             -configuration Release \
             -derivedDataPath build/DerivedData \
+            MARKETING_VERSION="${TAG#v}" \
+            CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_REQUIRED=NO \
             build
 
       - name: Package and checksum
+        if: steps.version.outputs.tag
         run: |
           APP_PATH="build/DerivedData/Build/Products/Release/Clamperl.app"
           mkdir -p dist
@@ -90,16 +88,27 @@ jobs:
           (cd dist && shasum -a 256 Clamperl.zip Clamperl.dmg > checksums.txt)
 
       - name: Attest build provenance
+        if: steps.version.outputs.tag
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/Clamperl.zip
             dist/Clamperl.dmg
 
+      - name: Drop older drafts
+        if: steps.version.outputs.tag
+        run: |
+          gh release list -R "$GITHUB_REPOSITORY" --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName' |
+            while read -r old; do
+              echo "Deleting draft $old"
+              gh release delete "$old" -R "$GITHUB_REPOSITORY" --yes
+            done
+
       - name: Create draft release
+        if: steps.version.outputs.tag
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          tag_name: ${{ env.TAG_NAME }}
+          tag_name: ${{ steps.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
           draft: true
           generate_release_notes: true
