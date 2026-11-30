@@ -457,15 +457,21 @@ final class ClamperlEngine {
         reevaluate()
     }
 
-    // holds show the longest one left in the countdown unless a manual session owns it
+    // the timer runs whenever holds exist so they can expire; the countdown shows the longest one unless a manual session owns it
     private func syncHoldCountdown() {
-        guard !isManualSession else { return }
         if let end = latestHoldEnd {
-            remainingSeconds = max(1, Int(end.timeIntervalSinceNow.rounded(.up)))
+            if !isManualSession {
+                remainingSeconds = max(1, Int(end.timeIntervalSinceNow.rounded(.up)))
+            }
             if !isDryRun && countdownTimer == nil {
                 startCountdownTimer()
             }
-        } else if unplugGraceEndDate == nil {
+            return
+        }
+        guard !isManualSession else { return }
+        if let graceEnd = unplugGraceEndDate {
+            remainingSeconds = max(1, Int(graceEnd.timeIntervalSinceNow.rounded(.up)))
+        } else {
             remainingSeconds = nil
             countdownTimer?.invalidate()
             countdownTimer = nil
@@ -581,22 +587,18 @@ final class ClamperlEngine {
     // MARK: - Core Safety & Power Rules
 
     private func handlePowerTransition(from previous: PowerSnapshot, to next: PowerSnapshot) {
-        let wasApprovedAppsActive: Bool
-        if case .approvedApps = trigger {
-            wasApprovedAppsActive = true
-        } else {
-            wasApprovedAppsActive = false
-        }
+        // whether apps were keeping it awake, even if a hold or session was the one shown
+        let wereAppsKeepingAwake = watchApprovedApps && !activeApprovedApps.isEmpty && !isAutoAwakePaused
 
         power = next
 
         if next.isOnACPower {
             clearUnplugGrace()
-            // plugging in is a fresh "go" signal for AC-only auto-awake, so drop any stale pause
-            if !previous.isOnACPower && autoAwakeOnlyOnAC {
+            // plugging in is a fresh "go" signal for auto-awake, so drop any stale pause
+            if !previous.isOnACPower {
                 isAutoAwakePaused = false
             }
-        } else if previous.isOnACPower && autoAwakeOnlyOnAC && wasApprovedAppsActive && !isManualSession && unplugGraceMinutes > 0 {
+        } else if previous.isOnACPower && autoAwakeOnlyOnAC && wereAppsKeepingAwake && !isManualSession && unplugGraceMinutes > 0 {
             startUnplugGrace()
         }
 
@@ -774,21 +776,28 @@ final class ClamperlEngine {
             }
             return
         }
-        guard !isManualSession else { return }
-
-        if let end = latestHoldEnd {
-            remainingSeconds = max(1, Int(end.timeIntervalSinceNow.rounded(.up)))
+        guard !isManualSession else {
+            // indefinite session: the timer only exists for holds, so stop it once they're gone
+            if holds.isEmpty {
+                countdownTimer?.invalidate()
+                countdownTimer = nil
+            }
             return
         }
 
+        // grace has to expire even while a hold owns the countdown
         if let graceEnd = unplugGraceEndDate {
             let rawLeft = graceEnd.timeIntervalSinceNow.rounded(.up)
             if !rawLeft.isFinite || rawLeft <= 0 {
                 clearUnplugGrace()
                 reevaluate()
-            } else {
+            } else if holds.isEmpty {
                 remainingSeconds = Int(rawLeft)
             }
+        }
+
+        if let end = latestHoldEnd {
+            remainingSeconds = max(1, Int(end.timeIntervalSinceNow.rounded(.up)))
         }
     }
 
