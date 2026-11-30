@@ -967,6 +967,35 @@ struct ClamperlTests {
         #expect(engine.trigger == .approvedApps(["Agent"]))
     }
 
+    @Test func userEndedHoldsTellTheAgentInsteadOfReholding() throws {
+        let engine = ClamperlEngine(dryRun: true)
+        let server = MCPServer(engine: engine)
+        let a = engine.hold(reason: "Tests", seconds: 600)!
+        let b = engine.hold(reason: "Build", seconds: 600)!
+
+        engine.releaseHoldFromMenu(id: a.id)
+        #expect(engine.holds.map(\.id) == [b.id])
+        let extend = try mcpTool(server, "hold_awake", ["minutes": 30, "hold_id": a.id])
+        #expect(extend["isError"] as? Bool == true)
+        let extendText = try #require((extend["content"] as? [[String: Any]])?.first?["text"] as? String)
+        #expect(extendText.contains("The user ended hold"))
+        #expect(engine.holds.count == 1)
+        let ended = try #require(server.status()["endedByUser"] as? [[String: Any]])
+        #expect(ended.compactMap { $0["id"] as? String } == [a.id])
+        let release = try mcpTool(server, "release_hold", ["hold_id": a.id])
+        let text = try #require((release["content"] as? [[String: Any]])?.first?["text"] as? String)
+        #expect(text.contains("ended by the user"))
+
+        // switching off ends every hold on the user's behalf too
+        engine.setMasterSwitch(false)
+        #expect(engine.userEndedHolds[b.id] != nil)
+
+        // an agent releasing its own hold isn't the user's doing
+        let c = engine.hold(reason: "Lint", seconds: 600)!
+        engine.releaseHold(id: c.id)
+        #expect(engine.userEndedHolds[c.id] == nil)
+    }
+
     @Test func mcpHoldTools() throws {
         let engine = ClamperlEngine(dryRun: true)
         let server = MCPServer(engine: engine)

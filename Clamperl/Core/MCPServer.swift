@@ -48,7 +48,7 @@ final class MCPServer {
             "protocolVersion": version,
             "capabilities": ["tools": [:]],
             "serverInfo": ["name": "clamperl", "version": self.version],
-            "instructions": "Clamperl keeps this Mac awake, even with the lid closed. Before long-running work, call hold_awake with a generous estimate and keep the hold_id; call release_hold with it when done. Holds from other agents are independent: the Mac stays awake until every hold is released or expired.",
+            "instructions": "Clamperl keeps this Mac awake, even with the lid closed. Before long-running work, call hold_awake with a generous estimate and keep the hold_id; call release_hold with it when done. Holds from other agents are independent: the Mac stays awake until every hold is released or expired, though the user can end any hold from the menu bar and a battery or thermal cutoff clears them all. If the user ends your hold, hold_awake with that hold_id fails and says so; don't start a new hold unless the user asks.",
         ]
     }
 
@@ -61,13 +61,13 @@ final class MCPServer {
     static let tools: [[String: Any]] = [
         [
             "name": "get_status",
-            "description": "Get whether the Mac is being kept awake and why, every active hold, time left, and battery, power, lid and thermal state.",
+            "description": "Get whether the Mac is being kept awake and why, every active hold, holds the user recently ended, time left, and battery, power, lid and thermal state.",
             "inputSchema": ["type": "object", "properties": [:]],
             "annotations": ["readOnlyHint": true],
         ],
         [
             "name": "hold_awake",
-            "description": "Keep the Mac awake (including with the lid closed, if set up) until you release the hold or it expires. Each hold is independent, so other agents' holds are unaffected. Returns a hold_id; pass it back to extend this hold or to release it.",
+            "description": "Keep the Mac awake (including with the lid closed, if set up) until you release the hold or it expires. Each hold is independent, so other agents' holds are unaffected. Returns a hold_id; pass it back to extend this hold or to release it. The user can end a hold from the menu bar first; passing that hold_id back then fails, and you shouldn't re-hold unless the user asks.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
@@ -75,7 +75,7 @@ final class MCPServer {
                         "type": "integer", "minimum": 1, "maximum": 1440,
                         "description": "Generous estimate of how long the work takes. The hold expires on its own after this.",
                     ],
-                    "reason": ["type": "string", "description": "Short label shown in the menu bar, e.g. \"Running test suite\"."],
+                    "reason": ["type": "string", "description": "Short label shown in the menu bar popover, e.g. \"Running test suite\"."],
                     "hold_id": ["type": "string", "description": "An existing hold to extend: its expiry resets to now + minutes."],
                 ],
                 "required": ["minutes"],
@@ -83,7 +83,7 @@ final class MCPServer {
         ],
         [
             "name": "release_hold",
-            "description": "Release your hold when your work is done. The Mac keeps staying awake while any other hold, timed session or approved app needs it.",
+            "description": "Release your hold when your work is done. The Mac keeps staying awake while any other hold, the user or an approved app needs it. If the user already ended this hold, this succeeds and says so.",
             "inputSchema": [
                 "type": "object",
                 "properties": ["hold_id": ["type": "string", "description": "The hold_id from hold_awake."]],
@@ -101,8 +101,11 @@ final class MCPServer {
                 return toolResult("minutes must be an integer from 1 to 1440.", isError: true)
             }
             let id = (arguments["hold_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            if let id, let endedAt = engine.userEndedHolds[id] {
+                return toolResult("The user ended hold \"\(id)\" from the Clamperl menu bar at \(Self.clock(endedAt)), so Clamperl stopped keeping the Mac awake for it. Retrying with this hold_id won't work; don't start a new hold unless the user asks.", isError: true)
+            }
             if let id, !engine.holds.contains(where: { $0.id == id }) {
-                return toolResult("No hold \"\(id)\" (it expired, was released, or Clamperl restarted). Call hold_awake without hold_id for a new one.", isError: true)
+                return toolResult("No hold \"\(id)\" (it expired, was released, or Clamperl restarted, which also forgets holds the user ended). If you still need the Mac awake and the user didn't end it, call hold_awake without hold_id for a new one.", isError: true)
             }
             if id == nil && engine.holds.count >= ClamperlEngine.maxHolds {
                 return toolResult("Too many holds. Release finished ones first.", isError: true)
@@ -116,6 +119,9 @@ final class MCPServer {
             }
             return toolResult(message)
         case "release_hold":
+            if let id = arguments["hold_id"] as? String, let endedAt = engine.userEndedHolds[id] {
+                return toolResult("Already ended by the user from the Clamperl menu bar at \(Self.clock(endedAt)). Nothing to release.")
+            }
             guard let id = arguments["hold_id"] as? String, engine.releaseHold(id: id) else {
                 return toolResult("No such hold (it may have already expired). Nothing to release.")
             }
@@ -127,6 +133,13 @@ final class MCPServer {
         default:
             return nil
         }
+    }
+
+    // tombstones can be days old, so name the day when it isn't today
+    private static func clock(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
     }
 
     private func toolResult(_ message: String?, isError: Bool = false) -> [String: Any] {
@@ -166,6 +179,11 @@ final class MCPServer {
         if !engine.holds.isEmpty {
             status["holds"] = engine.holds.map { hold -> [String: Any] in
                 ["id": hold.id, "reason": hold.reason, "remainingSeconds": max(0, Int(hold.expiresAt.timeIntervalSinceNow.rounded(.up)))]
+            }
+        }
+        if !engine.userEndedHolds.isEmpty {
+            status["endedByUser"] = engine.userEndedHolds.sorted { $0.value > $1.value }.map { id, endedAt -> [String: Any] in
+                ["id": id, "endedAt": ISO8601DateFormatter().string(from: endedAt)]
             }
         }
         if let remaining = engine.remainingSeconds {

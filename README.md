@@ -17,7 +17,7 @@ Updates are checked against GitHub releases on launch and are only installed if 
 
 ## MCP
 
-Agents keep the Mac awake through MCP with holds. Each agent calls `hold_awake` with an estimate of how long its work takes and gets back a `hold_id`, then calls `release_hold` when it's done. The Mac stays awake until every hold is released or has expired, so one agent finishing never cuts off another. Holds work on battery, and the Keep Awake switch or a battery or thermal cutoff clears them all.
+Agents keep the Mac awake through MCP with holds. Each agent calls `hold_awake` with an estimate of how long its work takes and gets back a `hold_id`, then calls `release_hold` when it's done. The Mac stays awake until every hold is released or has expired, so one agent finishing never cuts off another. Holds work on battery, and the Keep Awake switch or a battery or thermal cutoff clears them all. When you end a hold yourself, a later `hold_awake` with that `hold_id` fails with a message saying so (and `get_status` lists it under `endedByUser`), so the agent doesn't quietly re-hold. Those records live in memory, so they're forgotten when Clamperl restarts.
 
 The app binary doubles as a stdio MCP server that talks to the running app, and launches the app if it isn't running:
 
