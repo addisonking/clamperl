@@ -1183,10 +1183,6 @@ struct AuditLoggingTests {
         return directory
     }
 
-    private func encodedLine(_ event: AuditEvent) throws -> String {
-        String(decoding: try JSONEncoder().encode(event), as: UTF8.self)
-    }
-
     @Test func auditLogWritesJsonlAndPrunesOldDays() throws {
         let directory = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -1225,38 +1221,6 @@ struct AuditLoggingTests {
         #expect(AuditLog.shouldSample(now: now, lastSample: now.addingTimeInterval(-61), awake: true))
         #expect(!AuditLog.shouldSample(now: now, lastSample: now.addingTimeInterval(-61), awake: false))
         #expect(AuditLog.shouldSample(now: now, lastSample: now.addingTimeInterval(-301), awake: false))
-    }
-
-    @Test func historySummarizesAwakeHoldsBatteryAndThermal() throws {
-        let directory = temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let now = Date()
-        func at(_ secondsAgo: TimeInterval) -> String {
-            now.addingTimeInterval(-secondsAgo).formatted(.iso8601)
-        }
-        let lines = [
-            try encodedLine(AuditEvent(ts: at(3 * 3_600), ev: "awake.start", trigger: "manual", awake: true)),
-            try encodedLine(AuditEvent(ts: at(2 * 3_600), ev: "sample", battery: 90, ac: true, thermal: "nominal", awake: true)),
-            try encodedLine(AuditEvent(ts: at(3_600), ev: "hold.open", id: "h1", holds: 1)),
-            try encodedLine(AuditEvent(ts: at(600), ev: "sample", battery: 40, ac: false, thermal: "serious", awake: true)),
-            try encodedLine(AuditEvent(ts: at(300), ev: "awake.stop", trigger: "manual", awake: false)),
-        ]
-        let day = AuditLog.dayKey(now, calendar: .current)
-        try lines.joined(separator: "\n").write(
-            to: AuditLog.fileURL(in: directory, day: day),
-            atomically: true,
-            encoding: .utf8
-        )
-
-        let history = AuditLog.history(in: directory, since: now.addingTimeInterval(-86_400), now: now)
-        #expect(abs(history.awakeSeconds - 10_500) < 2)
-        #expect(history.holdCount == 1)
-        #expect(history.batteryLow == 40)
-        #expect(history.batteryHigh == 90)
-        #expect(history.peakThermal == "serious")
-        #expect(history.sampleCount == 2)
-        #expect(history.points.count == 2)
     }
 
     @Test func crashRecoveryReadsPreviousRunArtifacts() throws {

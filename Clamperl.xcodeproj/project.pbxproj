@@ -12,7 +12,6 @@
 		2A0A6349B757CED19F95744E /* ClamperlApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C90F6F1B15C06B91051B7CF0 /* ClamperlApp.swift */; };
 		2A59C705AEE4768162B01032 /* MCPServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F83459F13090F43A4951A89 /* MCPServer.swift */; };
 		322F7A4C97512C8C7F448024 /* ClamperlTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A66B237DA6F73E1671EB6FC /* ClamperlTests.swift */; };
-		342EBD5839CA562712FBDB75 /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 212417BA11FEC3BD70C9DAAE /* Diagnostics.swift */; };
 		351C281BDC8FAF33CB7251C6 /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F27C61582D1B83ED8117A90 /* UpdateChecker.swift */; };
 		36CD88FAA53CA4E53BF09320 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AE914AA59CCC86FB8A46543 /* SettingsView.swift */; };
 		389AC3403FE3C699E8531182 /* MCPSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = E40A7971D265B6FCDA7F6A5B /* MCPSocket.swift */; };
@@ -25,7 +24,6 @@
 		79405DCC99D9DB71FCB690CE /* AuditLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 058D63406F70DFC17C94EFB1 /* AuditLog.swift */; };
 		811F1ADB34AD373EE4F34E6D /* CrashReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EDB98A7C5F33D4E25DC17BB /* CrashReporter.swift */; };
 		865CC5C0A34C279E7735403F /* CoreAudio.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 06276553819A6DC23D672BBE /* CoreAudio.framework */; };
-		86EDC46B00BB8A744813290D /* LogsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88C9C313344D6145875B6D0A /* LogsSettingsView.swift */; };
 		9802E89DAD2A73C3AC9264DC /* PrivilegedPmset.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8689DD77870EAF12AF7AEC0F /* PrivilegedPmset.swift */; };
 		9CF96F9D3A517C0F5F3BE870 /* PowerMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = CED63225D908B2C045EBC6F1 /* PowerMonitor.swift */; };
 		9D2705B58D7988C3423E8C99 /* SleepController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D6601274FE12AA1E0FB9132 /* SleepController.swift */; };
@@ -56,7 +54,6 @@
 		0EDB98A7C5F33D4E25DC17BB /* CrashReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReporter.swift; sourceTree = "<group>"; };
 		0F27C61582D1B83ED8117A90 /* UpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateChecker.swift; sourceTree = "<group>"; };
 		194C90878E8862ED94C3D4CD /* MenuBarPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPopoverView.swift; sourceTree = "<group>"; };
-		212417BA11FEC3BD70C9DAAE /* Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics.swift; sourceTree = "<group>"; };
 		2DB5D1A2FC726C8F952A27E7 /* AppKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppKit.framework; path = System/Library/Frameworks/AppKit.framework; sourceTree = SDKROOT; };
 		2FE686F7149D647778EF38CB /* LowPowerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LowPowerController.swift; sourceTree = "<group>"; };
 		337B008154D3D9B510E953A3 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
@@ -71,7 +68,6 @@
 		7F83459F13090F43A4951A89 /* MCPServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServer.swift; sourceTree = "<group>"; };
 		81A8D417BB73B17FC9E597C2 /* IOKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOKit.framework; path = System/Library/Frameworks/IOKit.framework; sourceTree = SDKROOT; };
 		8689DD77870EAF12AF7AEC0F /* PrivilegedPmset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivilegedPmset.swift; sourceTree = "<group>"; };
-		88C9C313344D6145875B6D0A /* LogsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogsSettingsView.swift; sourceTree = "<group>"; };
 		898E3727E7EDDD2F79EB91F0 /* SpeakerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeakerController.swift; sourceTree = "<group>"; };
 		AA3C0F7567EC2E6EABC75BD7 /* SnapshotRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotRenderer.swift; sourceTree = "<group>"; };
 		BDD28F379D8CC55310F79FA8 /* ServiceManagement.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ServiceManagement.framework; path = System/Library/Frameworks/ServiceManagement.framework; sourceTree = SDKROOT; };
@@ -116,7 +112,6 @@
 		201AFB8A17A8F82695F313FE /* UI */ = {
 			isa = PBXGroup;
 			children = (
-				88C9C313344D6145875B6D0A /* LogsSettingsView.swift */,
 				4A981B0F4322B6DA730AC9A3 /* MenuBarIcon.swift */,
 				194C90878E8862ED94C3D4CD /* MenuBarPopoverView.swift */,
 				0AE914AA59CCC86FB8A46543 /* SettingsView.swift */,
@@ -174,7 +169,6 @@
 				E30B28BB784975F75DFB6913 /* ClamperlLog.swift */,
 				7BB036FF2F52B2DD2D7541F4 /* ConfigStore.swift */,
 				0EDB98A7C5F33D4E25DC17BB /* CrashReporter.swift */,
-				212417BA11FEC3BD70C9DAAE /* Diagnostics.swift */,
 				2FE686F7149D647778EF38CB /* LowPowerController.swift */,
 				7F83459F13090F43A4951A89 /* MCPServer.swift */,
 				E40A7971D265B6FCDA7F6A5B /* MCPSocket.swift */,
@@ -306,8 +300,6 @@
 				CC2A2F71CD20ECD82192D3A4 /* ClamperlLog.swift in Sources */,
 				59A372201277BCD31C1BC3A2 /* ConfigStore.swift in Sources */,
 				811F1ADB34AD373EE4F34E6D /* CrashReporter.swift in Sources */,
-				342EBD5839CA562712FBDB75 /* Diagnostics.swift in Sources */,
-				86EDC46B00BB8A744813290D /* LogsSettingsView.swift in Sources */,
 				25442D9E67A1E5BCC9370A4B /* LowPowerController.swift in Sources */,
 				2A59C705AEE4768162B01032 /* MCPServer.swift in Sources */,
 				389AC3403FE3C699E8531182 /* MCPSocket.swift in Sources */,
