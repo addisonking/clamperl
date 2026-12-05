@@ -4,7 +4,6 @@ import SwiftUI
 enum SettingsTab: Hashable {
     case power
     case apps
-    case logs
 }
 
 struct SettingsView: View {
@@ -24,10 +23,6 @@ struct SettingsView: View {
 
             Tab("Apps", systemImage: "app.badge.checkmark", value: SettingsTab.apps) {
                 appsSettings
-            }
-
-            Tab("Logs", systemImage: "doc.text.magnifyingglass", value: SettingsTab.logs) {
-                LogsSettingsView(engine: engine)
             }
         }
         .frame(width: 440, height: 520)
