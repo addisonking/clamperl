@@ -1,228 +1,681 @@
+import AppKit
 import CryptoKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import Clamperl
 
+private let agentApp = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent")
+
+private func power(
+    _ battery: Int = 80,
+    ac: Bool = false,
+    lid: Bool = false,
+    display: Bool = false,
+    thermal: ProcessInfo.ThermalState = .nominal
+) -> PowerSnapshot {
+    PowerSnapshot(batteryPercent: battery, isOnACPower: ac, hasExternalDisplay: display, isClamshellClosed: lid, thermalState: thermal)
+}
+
 @MainActor
-struct ClamperlTests {
-    @Test func powerSummaryReflectsDockACAndBattery() {
-        var docked = PowerSnapshot()
-        docked.isThunderboltDocked = true
-        docked.adapterWatts = 96
-        #expect(docked.powerSummary == "Dock · 96W")
+private final class Rig {
+    let hardware = FakeHardware()
+    let engine: ClamperlEngine
+    var date = Date()
 
-        var ac = PowerSnapshot()
-        ac.isThunderboltDocked = false
-        ac.isOnACPower = true
-        ac.adapterWatts = 67
-        #expect(ac.powerSummary == "AC · 67W")
-
-        var battery = PowerSnapshot()
-        battery.isThunderboltDocked = false
-        battery.isOnACPower = false
-        battery.batteryPercent = 42
-        #expect(battery.powerSummary == "Battery · 42%")
+    init(mute: Bool = false) {
+        engine = ClamperlEngine(hardware: hardware)
+        engine.config = ClamperlConfig(approvedApps: [agentApp], muteSpeakersOnLidClose: mute)
+        engine.now = { [unowned self] in date }
     }
 
-    @Test func manualTimedSessionExtendAndExpire() {
-        let engine = ClamperlEngine(dryRun: true)
-        #expect(!engine.isAwake)
-        #expect(engine.menuBarIcon == .idle)
-        #expect(engine.remainingSeconds == nil)
+    func power(_ snapshot: PowerSnapshot) { engine.powerChanged(to: snapshot) }
+    func openApp() { engine.appsChanged(running: [agentApp.bundleIdentifier]) }
+    func quitApp() { engine.appsChanged(running: []) }
 
-        engine.startManualSession(duration: .hour1)
-        #expect(engine.isAwake)
-        #expect(engine.menuBarIcon == .awake)
-        #expect((3590...3600).contains(engine.remainingSeconds ?? 0))
+    func advance(_ seconds: TimeInterval) {
+        date = date.addingTimeInterval(seconds)
+        engine.tick()
+    }
+}
 
-        engine.extendTimer(bySeconds: 1800)
-        #expect((5390...5400).contains(engine.remainingSeconds ?? 0))
+@MainActor
+struct DecideTests {
+    @Test func sourcesStackAndOnlySafetyBlocksThem() {
+        var state = EngineState()
+        #expect(!Plan.decide(state).isAwake)
 
-        engine.expireTimerForTesting()
-        #expect(!engine.isAwake)
-        #expect(engine.menuBarIcon == .idle)
-        #expect(engine.remainingSeconds == nil)
+        state.isUserKeepingAwake = true
+        state.holds = [AwakeHold(id: "a", reason: "Build", expiresAt: .distantFuture)]
+        state.activeApps = [agentApp]
+        #expect(Plan.decide(state).sources == [.user, .agents(["Build"]), .apps(["Agent"])])
+
+        state.power = power(15)
+        #expect(Plan.decide(state).blockedBy == .lowBattery(15))
+        #expect(!Plan.decide(state).isAwake)
+        state.power = power(16)
+        #expect(Plan.decide(state).isAwake)
+        state.power = power(15, ac: true, lid: true, thermal: .serious)
+        #expect(Plan.decide(state).blockedBy == .thermal)
+        state.power = power(15, ac: true, lid: false, thermal: .critical)
+        #expect(Plan.decide(state).isAwake)
     }
 
-    @Test func indefiniteSessionSwitchToggle() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.startManualSession(duration: .indefinite)
-        #expect(engine.isAwake)
-        #expect(engine.trigger == .manual(.indefinite))
-        #expect(engine.remainingSeconds == nil)
-        #expect(engine.menuBarIcon == .awake)
+    @Test func lidEffectsOnlyWhenShutAndNotDocked() {
+        var state = EngineState()
+        state.isUserKeepingAwake = true
+        state.config.muteSpeakersOnLidClose = true
 
-        engine.stopAll()
-        #expect(!engine.isAwake)
-        #expect(engine.menuBarIcon == .idle)
+        let open = Plan.decide(state)
+        #expect(open.lidOverride && !open.dim && !open.mute)
+
+        state.power = power(lid: true)
+        let shut = Plan.decide(state)
+        #expect(shut.lidOverride && shut.dim && shut.mute)
+
+        // docked to a monitor on power, macOS keeps it awake itself
+        state.power = power(100, ac: true, lid: true, display: true)
+        let docked = Plan.decide(state)
+        #expect(docked.isAwake && !docked.lidOverride && !docked.dim && !docked.mute)
+
+        state.power = power(lid: true)
+        state.config.muteSpeakersOnLidClose = false
+        #expect(!Plan.decide(state).mute)
     }
 
-    @Test func approvedAppsAutoAwakePauseAndResume() {
-        let engine = ClamperlEngine(dryRun: true)
-        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
+    @Test func appsNeedPowerOrTheUnplugGrace() {
+        var state = EngineState()
+        state.activeApps = [agentApp]
+        state.power = power()
+        #expect(!state.appsCanKeepAwake)
+        state.power = power(ac: true)
+        #expect(state.appsCanKeepAwake)
+        state.power = power()
+        state.unplugGraceEnd = .distantFuture
+        #expect(state.appsCanKeepAwake)
+        state.areAppsPaused = true
+        #expect(!state.appsCanKeepAwake)
+    }
+}
 
-        engine.applyActiveApprovedApps([app])
-        #expect(engine.isAwake)
-        #expect(engine.trigger == .approvedApps(["Agent"]))
-
-        // Flipping switch OFF while app is still running pauses cleanly without fighting back
-        engine.setMasterSwitch(false)
-        #expect(!engine.isAwake)
-        engine.applyActiveApprovedApps([app])
-        #expect(!engine.isAwake)
-
-        // Flipping switch back ON resumes Auto (so quitting the app still stops Clamperl)
-        engine.setMasterSwitch(true)
-        #expect(engine.isAwake)
-        #expect(engine.trigger == .approvedApps(["Agent"]))
-
-        // Quitting the app now turns Clamperl off automatically
-        engine.applyActiveApprovedApps([])
-        #expect(!engine.isAwake)
+@MainActor
+struct EngineTests {
+    @Test func userKeepsAwakeUntilTheyStop() {
+        let rig = Rig()
+        rig.power(power())
+        #expect(rig.engine.menuBarIcon == .idle)
+        rig.engine.keepAwake()
+        #expect(rig.engine.isAwake && rig.hardware.isAwake)
+        #expect(rig.engine.menuBarIcon == .awake)
+        rig.engine.stopKeepingAwake()
+        #expect(!rig.engine.isAwake && !rig.hardware.isAwake)
     }
 
-    @Test func autoAwakeOnlyOnACRespectsPowerSource() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.autoAwakeOnlyOnAC = true
-        engine.unplugGraceMinutes = 0
-        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
+    @Test func appsKeepAwakeWhileOpenAndPauseUntilReopenOrPlugIn() {
+        let rig = Rig()
+        rig.power(power(ac: true))
+        rig.openApp()
+        #expect(rig.engine.plan.sources == [.apps(["Agent"])])
 
-        // On battery -> does not auto-awake
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
-        engine.applyActiveApprovedApps([app])
-        #expect(!engine.isAwake)
+        rig.engine.pauseApps()
+        #expect(!rig.engine.isAwake)
+        #expect(rig.engine.areAppsPaused)
+        rig.engine.resumeApps()
+        #expect(rig.engine.isAwake)
 
-        // Plugged in -> auto-awakes immediately
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
-        #expect(engine.isAwake)
-        #expect(engine.trigger == .approvedApps(["Agent"]))
+        // pause is cleared by plugging in again
+        rig.engine.pauseApps()
+        rig.power(power())
+        rig.power(power(ac: true))
+        #expect(rig.engine.isAwake)
 
-        // Unplugged with grace off -> sleeps normally immediately
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
-        #expect(!engine.isAwake)
-        #expect(!engine.isInUnplugGrace)
+        // and by the app quitting and coming back
+        rig.engine.pauseApps()
+        rig.quitApp()
+        rig.advance(ClamperlEngine.appRelaunchSeconds)
+        rig.openApp()
+        #expect(rig.engine.isAwake)
+
+        rig.quitApp()
+        rig.advance(ClamperlEngine.appRelaunchSeconds)
+        #expect(!rig.engine.isAwake)
     }
 
-    @Test func pluggingInResumesPausedACOnlyAutoAwake() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.autoAwakeOnlyOnAC = true
-        engine.unplugGraceMinutes = 0
-        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
+    // seen 5 times dec 3-9: T3 Code updating dropped awake for 3-5s, which would sleep a closed mac
+    @Test func appRelaunchDoesntDropAwake() {
+        let rig = Rig()
+        rig.power(power(ac: true, lid: true))
+        rig.openApp()
+        rig.quitApp()
+        #expect(rig.engine.isAwake && rig.hardware.isLidOverride)
+        rig.advance(4)
+        rig.openApp()
+        rig.advance(ClamperlEngine.appRelaunchSeconds)
+        #expect(rig.engine.isAwake)
 
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
-        engine.applyActiveApprovedApps([app])
-        #expect(engine.isAwake)
+        // other apps launching and quitting during the wait don't stretch it, and settings changes don't cut it short
+        rig.quitApp()
+        rig.advance(20)
+        rig.engine.appsChanged(running: ["com.example.other"])
+        rig.engine.config.muteSpeakersOnLidClose = true
+        #expect(rig.engine.isAwake)
+        rig.advance(11)
+        rig.engine.appsChanged(running: [])
+        #expect(!rig.engine.isAwake)
+        rig.openApp()
 
-        // Switched off while the app keeps running -> paused
-        engine.setMasterSwitch(false)
-        #expect(!engine.isAwake)
-        #expect(engine.isAutoAwakePausedForApps)
-
-        // Unplug, then plug back in -> auto-awake resumes even though the app never quit
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
-        #expect(!engine.isAwake)
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
-        #expect(engine.isAwake)
-        #expect(!engine.isAutoAwakePausedForApps)
-        #expect(engine.trigger == .approvedApps(["Agent"]))
+        // removing the app on purpose lets go right away
+        rig.quitApp()
+        rig.engine.removeApp(agentApp.bundleIdentifier)
+        #expect(!rig.engine.isAwake)
     }
 
-    @Test func unplugGraceKeepsSessionAwakeAcrossLidOpenAndExpiresCleanly() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.autoAwakeOnlyOnAC = true
-        engine.unplugGraceMinutes = 5
-        engine.smartDimming = true
-        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
+    @Test func approvedAppsAreEditedInTheConfig() {
+        let rig = Rig()
+        rig.power(power(ac: true))
+        rig.openApp()
+        rig.engine.removeApp(agentApp.bundleIdentifier)
+        #expect(rig.engine.config.approvedApps.isEmpty)
+        #expect(!rig.engine.isAwake)
 
-        // Plugged in with lid closed -> awake & dimmed
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 85, isOnACPower: true, isClamshellClosed: true))
-        engine.applyActiveApprovedApps([app])
-        #expect(engine.isAwake)
-        #expect(!engine.isInUnplugGrace)
-        #expect(engine.isDimmed)
-
-        // Unplugged with lid still closed -> enters grace, stays awake & dimmed
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 85, isOnACPower: false, isClamshellClosed: true))
-        #expect(engine.isAwake)
-        #expect(engine.isInUnplugGrace)
-        #expect(engine.trigger == .approvedApps(["Agent"]))
-        #expect(engine.remainingSeconds == 300)
-        #expect(engine.isUsingLidClosedOverride)
-        #expect(engine.isDimmed)
-
-        // Lid opened a few seconds/minutes later -> restores brightness without ending session
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 84, isOnACPower: false, isClamshellClosed: false))
-        #expect(engine.isAwake)
-        #expect(engine.isInUnplugGrace)
-        #expect(!engine.isDimmed)
-
-        // Grace expires -> ends session cleanly without pausing future AC auto-awake
-        engine.expireUnplugGraceForTesting()
-        #expect(!engine.isAwake)
-        #expect(!engine.isInUnplugGrace)
-        #expect(engine.remainingSeconds == nil)
-
-        // Plugging back in later resumes auto-awake automatically
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true, isClamshellClosed: false))
-        #expect(engine.isAwake)
-        #expect(!engine.isInUnplugGrace)
+        rig.engine.addApp(bundleIdentifier: agentApp.bundleIdentifier, name: "Agent")
+        rig.engine.addApp(bundleIdentifier: agentApp.bundleIdentifier, name: "Again")
+        #expect(rig.engine.config.approvedApps.map(\.name) == ["Agent"])
+        #expect(rig.engine.isAwake)
     }
 
-    @Test func unplugGraceCancelsOnReplugAppQuitAndLowBattery() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.autoAwakeOnlyOnAC = true
-        engine.unplugGraceMinutes = 5
-        engine.lowBatteryCutoff = 20
-        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
+    @Test func unplugGraceBridgesUnplugAndLidOpen() {
+        let rig = Rig()
+        rig.power(power(85, ac: true, lid: true))
+        rig.openApp()
+        #expect(rig.engine.isAwake && rig.engine.isDimmed)
 
-        // Start on AC, then unplug -> enters grace
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true, isClamshellClosed: true))
-        engine.applyActiveApprovedApps([app])
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: true))
-        #expect(engine.isInUnplugGrace)
+        rig.power(power(85, lid: true))
+        #expect(rig.engine.isInUnplugGrace)
+        #expect(rig.engine.isAwake && rig.engine.isLidOverride && rig.engine.isDimmed)
+        #expect(rig.engine.menuBarIcon == .aboutToSleep)
 
-        // Replugging clears grace and keeps session unbroken
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true, isClamshellClosed: true))
-        #expect(engine.isAwake)
-        #expect(!engine.isInUnplugGrace)
-        #expect(engine.remainingSeconds == nil)
+        // opening the lid a few minutes later keeps it going and brings the screen back
+        rig.advance(120)
+        rig.power(power(84, lid: false))
+        #expect(rig.engine.isAwake && !rig.engine.isDimmed)
 
-        // Unplug again, then quit the approved app -> ends immediately
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: true))
-        #expect(engine.isInUnplugGrace)
-        engine.applyActiveApprovedApps([])
-        #expect(!engine.isAwake)
-        #expect(!engine.isInUnplugGrace)
+        rig.advance(181)
+        #expect(!rig.engine.isInUnplugGrace)
+        #expect(!rig.engine.isAwake)
 
-        // Unplug at or below battery cutoff -> safety cutoff wins immediately
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 20, isOnACPower: true, isClamshellClosed: true))
-        engine.applyActiveApprovedApps([app])
-        #expect(engine.isAwake)
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 20, isOnACPower: false, isClamshellClosed: true))
-        #expect(!engine.isAwake)
-        #expect(!engine.isInUnplugGrace)
-        #expect(engine.safetyNoticeKind == .lowBattery(20))
+        rig.power(power(80, ac: true))
+        #expect(rig.engine.isAwake)
     }
 
-    @Test func brightnessDimsOnlyWhenLidClosed() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.smartDimming = true
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: false))
+    @Test func unplugGraceEndsOnReplugAppQuitAndLowBattery() {
+        let rig = Rig()
+        rig.power(power(ac: true, lid: true))
+        rig.openApp()
+        rig.power(power(lid: true))
+        #expect(rig.engine.isInUnplugGrace)
 
-        // Open lid -> must NEVER dim
-        engine.startManualSession(duration: .hour1)
-        #expect(engine.isAwake)
-        #expect(!engine.isDimmed)
+        rig.power(power(ac: true, lid: true))
+        #expect(rig.engine.isAwake && !rig.engine.isInUnplugGrace)
 
-        // Lid closes -> dims automatically
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: true))
-        #expect(engine.isDimmed)
+        rig.power(power(lid: true))
+        rig.quitApp()
+        rig.advance(ClamperlEngine.appRelaunchSeconds)
+        #expect(!rig.engine.isAwake && !rig.engine.isInUnplugGrace)
 
-        // Lid opens -> restores immediately
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: false))
-        #expect(!engine.isDimmed)
+        rig.power(power(15, ac: true, lid: true))
+        rig.openApp()
+        rig.power(power(15, lid: true))
+        #expect(!rig.engine.isAwake)
+        #expect(rig.engine.safetyNotice == .lowBattery(15))
+
+        // no grace when the user is keeping it awake anyway
+        let user = Rig()
+        user.power(power(ac: true))
+        user.openApp()
+        user.engine.keepAwake()
+        user.power(power())
+        #expect(!user.engine.isInUnplugGrace)
+        user.engine.stopKeepingAwake()
+        #expect(!user.engine.isAwake)
     }
 
+    @Test func unplugGraceAndHoldsDontCutEachOtherShort() {
+        let rig = Rig()
+        rig.power(power(ac: true))
+        rig.openApp()
+        let hold = rig.engine.hold(reason: "Build", seconds: 3600)!
+        rig.power(power())
+        #expect(rig.engine.isInUnplugGrace)
+
+        // the agent finishing leaves the app's grace running
+        rig.engine.releaseHold(id: hold.id)
+        #expect(rig.engine.plan.sources == [.apps(["Agent"])])
+
+        // the grace running out leaves a new hold running
+        rig.engine.hold(reason: "Build", seconds: 3600)
+        rig.advance(ClamperlEngine.unplugGraceSeconds + 1)
+        #expect(!rig.engine.isInUnplugGrace)
+        #expect(rig.engine.plan.sources == [.agents(["Build"])])
+
+        // and once that ends, apps don't come back on battery
+        rig.advance(3600)
+        #expect(!rig.engine.isAwake)
+    }
+
+    @Test func lidEffectsFollowTheLidAndSessionEnds() {
+        let rig = Rig(mute: true)
+        rig.power(power())
+        rig.engine.keepAwake()
+        #expect(!rig.engine.isDimmed)
+
+        rig.power(power(lid: true))
+        #expect(rig.engine.isDimmed && rig.engine.isLidOverride)
+        #expect(rig.hardware.muteCount == 1)
+
+        // later changes during the same close leave the user's unmute alone
+        rig.power(power(79, lid: true))
+        #expect(rig.hardware.muteCount == 1)
+
+        rig.power(power(lid: false))
+        #expect(!rig.engine.isDimmed)
+        rig.power(power(lid: true))
+        #expect(rig.hardware.muteCount == 2)
+
+        // docked steps aside, undocking with the lid shut counts as a fresh close
+        rig.power(power(100, ac: true, lid: true, display: true))
+        #expect(!rig.engine.isDimmed && !rig.engine.isLidOverride)
+        rig.power(power(95, lid: true))
+        #expect(rig.engine.isDimmed && rig.engine.isLidOverride)
+        #expect(rig.hardware.muteCount == 3)
+
+        rig.engine.stopKeepingAwake()
+        #expect(!rig.engine.isDimmed && !rig.hardware.isAwake)
+    }
+
+    @Test func lowBatteryEndsEverythingSleepsOnceAndClearsOnPower() {
+        let rig = Rig()
+        rig.power(power(50, ac: true))
+        rig.openApp()
+        rig.power(power(50))
+        rig.engine.keepAwake()
+        rig.engine.hold(reason: "Build", seconds: 600)
+
+        rig.power(power(15))
+        #expect(!rig.engine.isAwake)
+        #expect(rig.engine.holds.isEmpty && !rig.engine.isUserKeepingAwake)
+        #expect(rig.engine.safetyNotice == .lowBattery(15))
+        #expect(rig.engine.menuBarIcon == .warning)
+        #expect(rig.hardware.sleepNowCount == 1)
+
+        // trying again while still low refuses without sleeping again
+        rig.engine.keepAwake()
+        #expect(rig.engine.hold(reason: "Build", seconds: 600) == nil)
+        #expect(!rig.engine.isAwake)
+        #expect(rig.hardware.sleepNowCount == 1)
+
+        // apps come back by themselves once it's plugged in
+        rig.power(power(15, ac: true))
+        #expect(rig.engine.safetyNotice == nil)
+        #expect(rig.engine.plan.sources == [.apps(["Agent"])])
+    }
+
+    @Test func thermalCutoffOnlyWithTheLidClosed() {
+        let rig = Rig()
+        rig.power(power(ac: true, thermal: .critical))
+        rig.engine.keepAwake()
+        #expect(rig.engine.isAwake)
+
+        rig.power(power(ac: true, lid: true, thermal: .serious))
+        #expect(!rig.engine.isAwake)
+        #expect(rig.engine.safetyNotice == .thermal)
+        #expect(rig.hardware.sleepNowCount == 0)
+
+        rig.power(power(ac: true, lid: true))
+        #expect(rig.engine.safetyNotice == nil)
+    }
+
+    @Test func holdsLastUntilEveryOneIsGone() {
+        let rig = Rig()
+        rig.power(power())
+        // holds work on battery
+        let a = rig.engine.hold(reason: "Tests", seconds: 600)!
+        let b = rig.engine.hold(reason: "Build", seconds: 3600)!
+        #expect(rig.engine.plan.sources == [.agents(["Tests", "Build"])])
+
+        #expect(rig.engine.releaseHold(id: b.id))
+        #expect(!rig.engine.releaseHold(id: b.id))
+        #expect(rig.engine.plan.sources == [.agents(["Tests"])])
+
+        // re-holding with an id resets its expiry and keeps the reason
+        #expect(rig.engine.hold(id: a.id, reason: "", seconds: 1200)?.reason == "Tests")
+        #expect(rig.engine.hold(id: "nope", reason: "x", seconds: 60) == nil)
+        rig.advance(900)
+        #expect(rig.engine.isAwake)
+
+        rig.advance(301)
+        #expect(!rig.engine.isAwake && rig.engine.holds.isEmpty)
+    }
+
+    @Test func holdsExpireOneByOneEvenUnderAUserSession() {
+        let rig = Rig()
+        rig.engine.keepAwake()
+        rig.engine.hold(reason: "Short", seconds: 60)
+        rig.engine.hold(reason: "Long", seconds: 3600)
+        rig.advance(61)
+        #expect(rig.engine.holds.map(\.reason) == ["Long"])
+        rig.advance(3600)
+        #expect(rig.engine.holds.isEmpty)
+        #expect(rig.engine.plan.sources == [.user])
+    }
+
+    @Test func popoverActionsEndOnlyTheirOwnReason() {
+        let rig = Rig()
+        rig.power(power(ac: true))
+        rig.openApp()
+        let hold = rig.engine.hold(reason: "Build", seconds: 600)!
+        rig.engine.keepAwake()
+
+        rig.engine.stopKeepingAwake()
+        #expect(rig.engine.plan.sources == [.agents(["Build"]), .apps(["Agent"])])
+
+        rig.engine.pauseApps()
+        #expect(rig.engine.plan.sources == [.agents(["Build"])])
+
+        rig.engine.releaseHold(id: hold.id, byUser: true)
+        #expect(!rig.engine.isAwake)
+        #expect(rig.engine.userEndedHolds[hold.id] != nil)
+
+        rig.engine.resumeApps()
+        #expect(rig.engine.plan.sources == [.apps(["Agent"])])
+    }
+
+    @Test func pausedAppsStayVisibleOnBattery() {
+        let rig = Rig()
+        rig.power(power(ac: true))
+        rig.openApp()
+        rig.power(power())
+        rig.engine.pauseApps()
+        #expect(rig.engine.areAppsPaused)
+        #expect(!rig.engine.isInUnplugGrace && !rig.engine.isAwake)
+
+        // resuming on battery waits for power
+        rig.engine.resumeApps()
+        #expect(!rig.engine.isAwake)
+        rig.power(power(ac: true))
+        #expect(rig.engine.isAwake)
+    }
+}
+
+// random events against the safety rules, so states nobody wrote a test for still can't go wrong
+@MainActor
+struct StressTests {
+    private struct SplitMix: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    @Test(arguments: [1, 2, 3, 4, 5] as [UInt64])
+    func randomEventsNeverBreakTheRules(seed: UInt64) {
+        var rng = SplitMix(state: seed)
+        let rig = Rig()
+        let engine = rig.engine
+        var snapshot = power(80, ac: true)
+        rig.power(snapshot)
+        var mutesThisClose = 0
+
+        for step in 0..<4000 {
+            let wasAwake = engine.isAwake
+            let sleepsBefore = rig.hardware.sleepNowCount
+            let mutesBefore = rig.hardware.muteCount
+            let wasShut = snapshot.isClamshellClosed && !snapshot.isNativeClamshell
+
+            switch Int.random(in: 0..<14, using: &rng) {
+            case 0: snapshot.isOnACPower.toggle()
+            case 1: snapshot.isClamshellClosed.toggle()
+            case 2: snapshot.hasExternalDisplay.toggle()
+            case 3: snapshot.batteryPercent = Int.random(in: 5...100, using: &rng)
+            case 4: snapshot.thermalState = [.nominal, .fair, .serious, .critical].randomElement(using: &rng)!
+            case 5: rig.openApp()
+            case 6: rig.quitApp()
+            case 7: Bool.random(using: &rng) ? engine.keepAwake() : engine.stopKeepingAwake()
+            case 8: engine.hold(reason: "r\(step)", seconds: Int.random(in: 1...3600, using: &rng))
+            case 9:
+                if let hold = engine.holds.randomElement(using: &rng) {
+                    engine.releaseHold(id: hold.id, byUser: Bool.random(using: &rng))
+                }
+            case 10: Bool.random(using: &rng) ? engine.pauseApps() : engine.resumeApps()
+            case 11: rig.advance(TimeInterval(Int.random(in: 1...400, using: &rng)))
+            case 12: engine.config.muteSpeakersOnLidClose.toggle()
+            default:
+                if engine.config.approvedApps.isEmpty {
+                    engine.addApp(bundleIdentifier: agentApp.bundleIdentifier, name: agentApp.name)
+                } else if Int.random(in: 0..<5, using: &rng) == 0 {
+                    engine.removeApp(agentApp.bundleIdentifier)
+                }
+            }
+            if snapshot != engine.power { rig.power(snapshot) }
+
+            let p = engine.power
+            let isShut = p.isClamshellClosed && !p.isNativeClamshell
+            if !isShut || !wasShut { mutesThisClose = 0 }
+            mutesThisClose += rig.hardware.muteCount - mutesBefore
+            let context = "seed \(seed) step \(step)"
+
+            // the plan always matches the state, and the hardware always matches the plan
+            #expect(engine.plan == Plan.decide(engine.state), "\(context)")
+            #expect(rig.hardware.isAwake == engine.isAwake, "\(context)")
+            #expect(rig.hardware.isLidOverride == (engine.isAwake && !p.isNativeClamshell), "\(context)")
+            #expect(engine.isDimmed == (engine.isAwake && isShut), "\(context)")
+            // safety always wins
+            if p.hasBattery && !p.isOnACPower && p.batteryPercent <= Plan.lowBatteryCutoff { #expect(!engine.isAwake, "\(context)") }
+            if p.isThermallyCritical && p.isClamshellClosed { #expect(!engine.isAwake, "\(context)") }
+            // forced sleep only when a low battery cut off a mac that was awake, at most once per step
+            let sleeps = rig.hardware.sleepNowCount - sleepsBefore
+            #expect(sleeps <= 1, "\(context)")
+            if sleeps == 1 { #expect(wasAwake && !engine.isAwake && engine.safetyNotice == .lowBattery(p.batteryPercent), "\(context)") }
+            // never mutes twice in one close
+            #expect(mutesThisClose <= 1, "\(context)")
+            // apps on battery only count during a grace that's at most 5 minutes long
+            if let end = engine.unplugGraceEnd { #expect(end.timeIntervalSince(rig.date) <= ClamperlEngine.unplugGraceSeconds, "\(context)") }
+            if engine.plan.sources.contains(where: { if case .apps = $0 { true } else { false } }) {
+                #expect(p.isOnACPower || engine.isInUnplugGrace, "\(context)")
+            }
+            // nothing is awake without a reason, and expired holds never linger past a tick
+            if engine.isAwake { #expect(!engine.plan.sources.isEmpty, "\(context)") }
+            #expect(engine.holds.allSatisfy { $0.expiresAt > rig.date }, "\(context)")
+        }
+    }
+}
+
+@MainActor
+struct ConfigTests {
+    private func tempFile() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("clamperl-\(UUID().uuidString)/config.json")
+    }
+
+    @Test func roundTripsAndSeedsDefaults() {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = ConfigStore(fileURL: url)
+        #expect(store.load() == ClamperlConfig())
+        #expect(FileManager.default.fileExists(atPath: url.path))
+
+        let custom = ClamperlConfig(approvedApps: [agentApp], muteSpeakersOnLidClose: true)
+        store.save(custom)
+        #expect(ConfigStore(fileURL: url).load() == custom)
+    }
+
+    @Test func readsOldConfigsAndNeverClobbersBrokenFiles() throws {
+        // the user's real 1.4 config, with every setting that's since been removed
+        let old = Data("""
+        {
+          "approvedApps": [
+            { "bundleIdentifier": "com.t3tools.t3code", "isEnabled": true, "name": "T3 Code (Nightly)" },
+            { "bundleIdentifier": "com.t3tools.t3code", "isEnabled": true, "name": "Duplicate" },
+            { "bundleIdentifier": "   ", "name": "Blank" },
+            { "bundleIdentifier": "com.example.b", "name": "" }
+          ],
+          "autoAwakeOnlyOnAC": true, "lowBatteryCutoff": 20, "lowPowerOnLidClose": true,
+          "sleepAtLowBattery": true, "smartDimming": true, "unplugGraceMinutes": 5, "watchApprovedApps": true
+        }
+        """.utf8)
+        let loaded = try #require(ClamperlConfig.decode(old))
+        #expect(loaded.approvedApps.map(\.name) == ["T3 Code (Nightly)", "com.example.b"])
+        #expect(!loaded.muteSpeakersOnLidClose)
+
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "{ not valid json".write(to: url, atomically: true, encoding: .utf8)
+        #expect(ConfigStore(fileURL: url).load() == ClamperlConfig())
+        #expect(try String(contentsOf: url, encoding: .utf8) == "{ not valid json")
+    }
+
+    @Test func eventLogWritesJsonLinesAndDeletesWeekOldFiles() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clamperl-log-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let old = dir.appendingPathComponent("audit-old.jsonl")
+        let recent = dir.appendingPathComponent("audit-recent.jsonl")
+        try "old\n".write(to: old, atomically: true, encoding: .utf8)
+        try "recent\n".write(to: recent, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-8 * 86_400)], ofItemAtPath: old.path)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-6 * 86_400)], ofItemAtPath: recent.path)
+
+        let log = EventLog(directory: dir)
+        log.log("hold.open", ["id": "abc123", "sec": 600])
+        log.log("hold.release", ["id": "abc123"])
+
+        #expect(!FileManager.default.fileExists(atPath: old.path))
+        #expect(FileManager.default.fileExists(atPath: recent.path))
+        let today = try #require(try FileManager.default.contentsOfDirectory(atPath: dir.path).first { $0 != "audit-recent.jsonl" })
+        let lines = try String(contentsOf: dir.appendingPathComponent(today), encoding: .utf8).split(separator: "\n")
+        #expect(lines.count == 2)
+        let first = try #require(try JSONSerialization.jsonObject(with: Data(lines[0].utf8)) as? [String: Any])
+        #expect(first["ev"] as? String == "hold.open")
+        #expect(first["sec"] as? Int == 600)
+        #expect(first["ts"] is String)
+    }
+}
+
+@MainActor
+struct MCPTests {
+    private func call(_ server: MCPServer, _ message: [String: Any]) throws -> [String: Any] {
+        let reply = try #require(server.handle(try JSONSerialization.data(withJSONObject: message)))
+        return try #require(try JSONSerialization.jsonObject(with: reply) as? [String: Any])
+    }
+
+    private func tool(_ server: MCPServer, _ name: String, _ arguments: [String: Any] = [:]) throws -> (text: String, isError: Bool) {
+        let reply = try call(server, ["jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ["name": name, "arguments": arguments]])
+        let result = try #require(reply["result"] as? [String: Any])
+        let text = (result["content"] as? [[String: Any]])?.first?["text"] as? String ?? ""
+        return (text, result["isError"] as? Bool ?? false)
+    }
+
+    @Test func handshakeAndToolList() throws {
+        let server = MCPServer(engine: Rig().engine, version: "9.9.9")
+        let initReply = try call(server, [
+            "jsonrpc": "2.0", "id": "a", "method": "initialize",
+            "params": ["protocolVersion": "2025-03-26", "capabilities": [:], "clientInfo": ["name": "test", "version": "1"]],
+        ])
+        #expect(initReply["id"] as? String == "a")
+        let result = try #require(initReply["result"] as? [String: Any])
+        #expect(result["protocolVersion"] as? String == "2025-03-26")
+        #expect((result["serverInfo"] as? [String: Any])?["version"] as? String == "9.9.9")
+
+        // notifications get no reply
+        #expect(server.handle(try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "method": "notifications/initialized"])) == nil)
+
+        let list = try call(server, ["jsonrpc": "2.0", "id": 2, "method": "tools/list"])
+        let tools = try #require((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        #expect(tools.compactMap { $0["name"] as? String } == ["get_status", "hold_awake", "release_hold"])
+        #expect(((try call(server, ["jsonrpc": "2.0", "id": 3, "method": "resources/list"]))["error"] as? [String: Any])?["code"] as? Int == -32601)
+        #expect(((try call(server, ["jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": ["name": "nope"]]))["error"] as? [String: Any])?["code"] as? Int == -32602)
+
+        let garbage = try #require(server.handle(Data("not json".utf8)))
+        let parsed = try #require(try JSONSerialization.jsonObject(with: garbage) as? [String: Any])
+        #expect((parsed["error"] as? [String: Any])?["code"] as? Int == -32700)
+    }
+
+    @Test func holdExtendAndRelease() throws {
+        let rig = Rig()
+        let server = MCPServer(engine: rig.engine)
+        #expect(try tool(server, "hold_awake").isError)
+        #expect(try tool(server, "hold_awake", ["minutes": 0]).isError)
+        #expect(try tool(server, "hold_awake", ["minutes": 5, "hold_id": "nope"]).isError)
+
+        #expect(try !tool(server, "hold_awake", ["minutes": 30, "reason": "Tests"]).isError)
+        #expect(try !tool(server, "hold_awake", ["minutes": 90, "reason": "Build"]).isError)
+        let ids = rig.engine.holds.map(\.id)
+        let status = server.status()
+        #expect(status["trigger"] as? String == "holds")
+        #expect((status["holds"] as? [[String: Any]])?.compactMap { $0["reason"] as? String } == ["Tests", "Build"])
+
+        #expect(try !tool(server, "hold_awake", ["minutes": 120, "hold_id": ids[0]]).isError)
+        rig.advance(100 * 60)
+        #expect(rig.engine.holds.map(\.id) == [ids[0]])
+
+        #expect(try tool(server, "release_hold", ["hold_id": ids[0]]).text.contains("Nothing else"))
+        #expect(!rig.engine.isAwake)
+        // releasing twice is harmless
+        #expect(try !tool(server, "release_hold", ["hold_id": ids[0]]).isError)
+    }
+
+    @Test func userEndedHoldsTellTheAgentInsteadOfReholding() throws {
+        let rig = Rig()
+        let server = MCPServer(engine: rig.engine)
+        let a = rig.engine.hold(reason: "Tests", seconds: 600)!
+        let b = rig.engine.hold(reason: "Build", seconds: 600)!
+
+        rig.engine.releaseHold(id: a.id, byUser: true)
+        let extend = try tool(server, "hold_awake", ["minutes": 30, "hold_id": a.id])
+        #expect(extend.isError && extend.text.contains("The user ended hold"))
+        #expect(rig.engine.holds.map(\.id) == [b.id])
+        #expect((server.status()["endedByUser"] as? [[String: Any]])?.compactMap { $0["id"] as? String } == [a.id])
+        #expect(try tool(server, "release_hold", ["hold_id": a.id]).text.contains("ended by the user"))
+
+        // an agent releasing its own hold isn't the user's doing
+        rig.engine.releaseHold(id: b.id)
+        #expect(rig.engine.userEndedHolds[b.id] == nil)
+    }
+
+    @Test func holdRefusedAtLowBattery() throws {
+        let rig = Rig()
+        rig.power(power(5))
+        #expect(try tool(MCPServer(engine: rig.engine), "hold_awake", ["minutes": 30]).isError)
+        #expect(!rig.engine.isAwake && rig.engine.holds.isEmpty)
+    }
+
+    // nonisolated so the main actor stays free for the server's main-queue hop
+    @Test nonisolated func socketRoundTrip() async throws {
+        let path = NSTemporaryDirectory() + "clamperl-\(UUID().uuidString.prefix(8)).sock"
+        let handler = await MainActor.run { MCPServer(engine: ClamperlEngine(hardware: FakeHardware())) }
+        let server = try #require(MCPSocketServer(handler: handler, path: path))
+        defer { server.stop() }
+        // a second instance must not steal a live socket
+        #expect(MCPSocketServer(handler: handler, path: path) == nil)
+
+        let fd = try #require(MCPSocket.connect(to: path))
+        defer { close(fd) }
+        #expect(MCPSocket.writeAll(fd, Data("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n".utf8)))
+        var chunk = [UInt8](repeating: 0, count: 1024)
+        let n = read(fd, &chunk, chunk.count)
+        try #require(n > 0)
+        #expect(chunk[n - 1] == 0x0A)
+        let reply = try #require(try JSONSerialization.jsonObject(with: Data(chunk[0..<n])) as? [String: Any])
+        #expect(reply["id"] as? Int == 7)
+    }
+}
+
+@MainActor
+struct SystemTests {
     @Test func restoredBrightnessIgnoresAutoDimUnderClosingLid() {
         let now = Date()
         // measured: panel sat at 0.98, auto-brightness pulled it to 0.91 while the lid closed
@@ -250,135 +703,6 @@ struct ClamperlTests {
         #expect(BrightnessController.keyboardLevelToReapply(current: 0, lastOpenLid: 0) == nil)
         // never saw the lid open since launch
         #expect(BrightnessController.keyboardLevelToReapply(current: 0, lastOpenLid: nil) == nil)
-    }
-
-    @Test func lowPowerModeEngagesOnlyWhenLidClosed() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: false))
-
-        // Open lid -> never touches low power mode
-        engine.startManualSession(duration: .hour1)
-        #expect(!engine.isLowPower)
-
-        // Lid closes -> low power on alongside dimming
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: true))
-        #expect(engine.isLowPower)
-        #expect(engine.isDimmed)
-
-        // Lid opens -> restored
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: false))
-        #expect(!engine.isLowPower)
-
-        // Turning the setting off mid-session while closed -> restored, dimming untouched
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: true))
-        #expect(engine.isLowPower)
-        engine.lowPowerOnLidClose = false
-        #expect(!engine.isLowPower)
-        #expect(engine.isDimmed)
-        engine.lowPowerOnLidClose = true
-        #expect(engine.isLowPower)
-
-        // Session ends -> restored
-        engine.stopAll()
-        #expect(!engine.isLowPower)
-    }
-
-    @Test func speakersMuteOncePerUndockedLidCloseAndNeverUnmute() {
-        let engine = ClamperlEngine(dryRun: true)
-        let open = PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: false)
-        let closed = PowerSnapshot(batteryPercent: 80, isOnACPower: false, isClamshellClosed: true)
-        let docked = PowerSnapshot(batteryPercent: 100, isOnACPower: true, hasExternalDisplay: true, isClamshellClosed: true)
-        engine.applyPowerSnapshot(open)
-        engine.startManualSession(duration: .indefinite)
-
-        // off by default
-        engine.applyPowerSnapshot(closed)
-        #expect(engine.simulatedSpeakerMuteCount == 0)
-
-        // turning it on with the lid already shut mutes right away
-        engine.muteSpeakersOnLidClose = true
-        #expect(engine.simulatedSpeakerMuteCount == 1)
-
-        // later reevaluations during the same close leave the user's choice alone
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 79, isOnACPower: false, isClamshellClosed: true))
-        engine.smartDimming = false
-        #expect(engine.simulatedSpeakerMuteCount == 1)
-
-        // opening doesn't unmute; the next close mutes again
-        engine.applyPowerSnapshot(open)
-        #expect(!engine.hasMutedSpeakersThisClose)
-        engine.applyPowerSnapshot(closed)
-        #expect(engine.simulatedSpeakerMuteCount == 2)
-
-        // docked clamshell steps aside, undocking with the lid shut counts as a fresh close
-        engine.applyPowerSnapshot(open)
-        engine.applyPowerSnapshot(docked)
-        #expect(engine.simulatedSpeakerMuteCount == 2)
-        engine.applyPowerSnapshot(closed)
-        #expect(engine.simulatedSpeakerMuteCount == 3)
-
-        // not keeping the mac awake -> the mac just sleeps, nothing to mute
-        engine.applyPowerSnapshot(open)
-        engine.stopAll()
-        engine.applyPowerSnapshot(closed)
-        #expect(engine.simulatedSpeakerMuteCount == 3)
-    }
-
-    @Test func lowPowerModeIsIndependentOfDimmingAndNeedsHelper() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.smartDimming = false
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true, isClamshellClosed: true))
-        engine.startManualSession(duration: .indefinite)
-        #expect(!engine.isDimmed)
-        #expect(engine.isLowPower)
-        engine.stopAll()
-
-        // Old helper without the lowpowermode sudoers lines -> stays off
-        engine.setHasPasswordlessLowPowerForTesting(false)
-        engine.startManualSession(duration: .indefinite)
-        #expect(engine.isAwake)
-        #expect(!engine.isLowPower)
-    }
-
-    @Test func lowPowerModeStepsAsideForNativeClamshellAndSafetyCutoffs() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.lowBatteryCutoff = 20
-        engine.applyPowerSnapshot(
-            PowerSnapshot(batteryPercent: 100, isOnACPower: true, hasExternalDisplay: true, isClamshellClosed: true)
-        )
-        engine.startManualSession(duration: .hour2)
-        #expect(engine.isAwake)
-        #expect(!engine.isLowPower)
-
-        // Undocked on battery with lid still closed -> takes over
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 60, isOnACPower: false, isClamshellClosed: true))
-        #expect(engine.isLowPower)
-
-        // Battery cutoff -> session stops and low power is restored
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 15, isOnACPower: false, isClamshellClosed: true))
-        #expect(!engine.isAwake)
-        #expect(!engine.isLowPower)
-    }
-
-    @Test func lowPowerOnlyTakenWhenOffForEverySource() {
-        let off = """
-        Battery Power:
-         Sleep On Power Button 1
-         lowpowermode         0
-         standby              1
-        AC Power:
-         Sleep On Power Button 1
-         lowpowermode         0
-        """
-        #expect(LowPowerController.isOffForAllSources(off))
-
-        // User runs low power on battery -> leave it alone
-        let batteryOn = off.replacingOccurrences(of: "lowpowermode         0\n standby", with: "lowpowermode         1\n standby")
-        #expect(!LowPowerController.isOffForAllSources(batteryOn))
-
-        // Key missing (unsupported hardware / renamed key) -> don't guess
-        #expect(!LowPowerController.isOffForAllSources("AC Power:\n sleep 0\n"))
-        #expect(!LowPowerController.isOffForAllSources(""))
     }
 
     @Test func sudoProbeRequiresNopasswdRule() {
@@ -435,155 +759,6 @@ struct ClamperlTests {
         #expect(!PrivilegedPmset.isLiveClamperl(other.processIdentifier))
         #expect(!PrivilegedPmset.isOwnedByAnotherInstance(marker))
         #expect(!PrivilegedPmset.isOwnedByAnotherInstance(dir.appendingPathComponent("missing")))
-    }
-
-    @Test func lowBatteryCutoffSleepsAndClearsNoticeOnAC() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.lowBatteryCutoff = 20
-        engine.sleepAtLowBattery = true
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 50, isOnACPower: false))
-        engine.startManualSession(duration: .hour1)
-        #expect(engine.isAwake)
-
-        // Battery hits cutoff -> stops session, sets warning, triggers sleepNow once
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 20, isOnACPower: false))
-        #expect(!engine.isAwake)
-        #expect(engine.safetyNoticeKind == .lowBattery(20))
-        #expect(engine.menuBarIcon == .warning)
-        #expect(engine.simulatedSleepNowCount == 1)
-
-        // Attempting to start while still low -> refuses cleanly WITHOUT triggering another sleepNow
-        engine.startManualSession(duration: .min30)
-        #expect(!engine.isAwake)
-        #expect(engine.safetyNoticeKind == .lowBattery(20))
-        #expect(engine.simulatedSleepNowCount == 1)
-
-        // Plugging into AC -> auto-clears warning notice
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 20, isOnACPower: true))
-        #expect(engine.safetyNoticeKind == nil)
-        #expect(engine.menuBarIcon == .idle)
-    }
-
-    @Test func nativeClamshellWithExternalMonitorStepsAsideAutomatically() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.smartDimming = true
-
-        // Docked to external monitor + AC with lid closed -> steps aside from lid override & dimming
-        engine.applyPowerSnapshot(
-            PowerSnapshot(
-                batteryPercent: 100,
-                isOnACPower: true,
-                isThunderboltDocked: true,
-                hasExternalDisplay: true,
-                isClamshellClosed: true
-            )
-        )
-        engine.startManualSession(duration: .hour2)
-        #expect(engine.isAwake)
-        #expect(!engine.isUsingLidClosedOverride)
-        #expect(!engine.isDimmed)
-
-        // Unplugged from monitor with lid still closed -> seamlessly takes over lid override & dims
-        engine.applyPowerSnapshot(
-            PowerSnapshot(
-                batteryPercent: 95,
-                isOnACPower: false,
-                isThunderboltDocked: false,
-                hasExternalDisplay: false,
-                isClamshellClosed: true
-            )
-        )
-        #expect(engine.isAwake)
-        #expect(engine.isUsingLidClosedOverride)
-        #expect(engine.isDimmed)
-    }
-
-    @Test func thermalProtectionTriggersOnlyWhenLidClosed() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true, isClamshellClosed: false, thermalState: .critical))
-        engine.startManualSession(duration: .hour1)
-        #expect(engine.isAwake)
-
-        // Lid closes while thermally critical -> stops immediately
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true, isClamshellClosed: true, thermalState: .critical))
-        #expect(!engine.isAwake)
-        #expect(engine.safetyNoticeKind == .thermal)
-
-        // Thermal cools down -> clears notice automatically
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true, isClamshellClosed: true, thermalState: .nominal))
-        #expect(engine.safetyNoticeKind == nil)
-    }
-
-    @Test func configStorePersistsDotfileJSONRoundTrip() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("clamperl-config-test-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let configURL = dir.appendingPathComponent("config.json")
-        let store = ConfigStore(fileURL: configURL)
-
-        // First load seeds defaults on disk
-        let initial = store.load()
-        #expect(FileManager.default.fileExists(atPath: configURL.path))
-        #expect(initial.lowBatteryCutoff == 20)
-        #expect(initial.approvedApps.isEmpty)
-
-        // Saving custom config survives reload cleanly
-        var custom = initial
-        custom.lowBatteryCutoff = 35
-        custom.autoAwakeOnlyOnAC = true
-        custom.lowPowerOnLidClose = false
-        custom.muteSpeakersOnLidClose = true
-        custom.approvedApps = [
-            ApprovedApp(bundleIdentifier: "com.t3tools.t3code", name: "T3 Code", isEnabled: true),
-        ]
-        store.save(custom)
-
-        let reloaded = ConfigStore(fileURL: configURL).load()
-        #expect(reloaded == custom)
-    }
-
-    @Test func configStoreDecodesLegacyConfigWithoutUnplugGrace() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("clamperl-legacy-config-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-
-        let configURL = dir.appendingPathComponent("config.json")
-        let legacyJSON = """
-        {
-          "approvedApps": [
-            { "bundleIdentifier": "com.t3tools.t3code", "isEnabled": true, "name": "T3 Code" }
-          ],
-          "autoAwakeOnlyOnAC": true,
-          "lowBatteryCutoff": 25,
-          "sleepAtLowBattery": true,
-          "smartDimming": true,
-          "watchApprovedApps": true
-        }
-        """
-        try legacyJSON.write(to: configURL, atomically: true, encoding: .utf8)
-
-        let loaded = ConfigStore(fileURL: configURL).load()
-        #expect(loaded.autoAwakeOnlyOnAC == true)
-        #expect(loaded.lowBatteryCutoff == 25)
-        #expect(loaded.unplugGraceMinutes == 5)
-        #expect(loaded.lowPowerOnLidClose == true)
-        #expect(loaded.muteSpeakersOnLidClose == false)
-        #expect(loaded.approvedApps.count == 1)
-    }
-
-    @Test func approvedAppsListAllowsEmptyPersistence() {
-        let watcher = AppWatcher()
-        let testID = "com.example.clamperl.testapp"
-        watcher.add(bundleIdentifier: testID, name: "Test Agent")
-        #expect(watcher.approvedApps.contains { $0.bundleIdentifier == testID && $0.isEnabled })
-
-        watcher.toggle(bundleIdentifier: testID)
-        #expect(watcher.approvedApps.contains { $0.bundleIdentifier == testID && !$0.isEnabled })
-
-        watcher.remove(bundleIdentifier: testID)
-        #expect(!watcher.approvedApps.contains { $0.bundleIdentifier == testID })
     }
 
     @Test func updateCheckerParsesNewerReleaseAndIgnoresCurrent() {
@@ -667,120 +842,6 @@ struct ClamperlTests {
         #expect(!fm.fileExists(atPath: oldApp.path + ".clamperl-backup"))
     }
 
-    @Test func timerExtensionCapsAt24HoursAndIgnoresIndefinite() {
-        let engine = ClamperlEngine(dryRun: true)
-
-        // Extending during indefinite must NOT turn it into a finite timer
-        engine.startManualSession(duration: .indefinite)
-        engine.extendTimer(bySeconds: 1800)
-        #expect(engine.remainingSeconds == nil)
-        #expect(engine.trigger == .manual(.indefinite))
-
-        // Spamming +30m or huge values caps cleanly at 24h without overflow
-        engine.startManualSession(duration: .hour4)
-        for _ in 0..<100 {
-            engine.extendTimer(bySeconds: 1800)
-        }
-        #expect(engine.remainingSeconds == ClamperlEngine.maxManualDurationSeconds)
-
-        engine.extendTimer(bySeconds: Int.max)
-        #expect(engine.remainingSeconds == ClamperlEngine.maxManualDurationSeconds)
-    }
-
-    @Test func expiredManualTimerHandsOffToActiveApprovedApps() {
-        let engine = ClamperlEngine(dryRun: true)
-        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
-        engine.applyActiveApprovedApps([app])
-        #expect(engine.trigger == .approvedApps(["Agent"]))
-
-        // Start manual timer on top, then let it expire naturally -> auto-awake resumes
-        engine.startManualSession(duration: .min30)
-        #expect(engine.trigger == .manual(.min30))
-        engine.expireTimerForTesting()
-        #expect(engine.isAwake)
-        #expect(engine.trigger == .approvedApps(["Agent"]))
-    }
-
-    @Test func safetyCutoffResumesAutoAwakeAfterRecovery() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.lowBatteryCutoff = 20
-        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 50, isOnACPower: false))
-        engine.applyActiveApprovedApps([app])
-        #expect(engine.isAwake)
-
-        // Low battery stops awake without permanently pausing auto-awake
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 18, isOnACPower: false))
-        #expect(!engine.isAwake)
-        #expect(engine.safetyNoticeKind == .lowBattery(18))
-
-        // Plugging back into AC clears notice and automatically resumes auto-awake
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 18, isOnACPower: true))
-        #expect(engine.safetyNoticeKind == nil)
-        #expect(engine.isAwake)
-        #expect(engine.trigger == .approvedApps(["Agent"]))
-    }
-
-    @Test func configStoreHandlesPartialAndCorruptedJSONWithoutClobbering() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("clamperl-config-edge-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-
-        // Partial JSON with out-of-range cutoff and duplicate/blank approved apps
-        let partialURL = dir.appendingPathComponent("partial.json")
-        let partialJSON = """
-        {
-          "lowBatteryCutoff": 999,
-          "approvedApps": [
-            { "bundleIdentifier": "com.example.a", "name": "App A" },
-            { "bundleIdentifier": "com.example.a", "name": "Duplicate A" },
-            { "bundleIdentifier": "   ", "name": "Blank" },
-            { "bundleIdentifier": "com.example.b", "name": "" }
-          ]
-        }
-        """
-        try partialJSON.write(to: partialURL, atomically: true, encoding: .utf8)
-        let loaded = ConfigStore(fileURL: partialURL).load()
-        #expect(loaded.lowBatteryCutoff == 50)
-        #expect(loaded.watchApprovedApps == true)
-        #expect(loaded.approvedApps.count == 2)
-        #expect(loaded.approvedApps[0].bundleIdentifier == "com.example.a")
-        #expect(loaded.approvedApps[1].name == "com.example.b")
-
-        // Corrupted JSON must NOT be overwritten
-        let corruptURL = dir.appendingPathComponent("corrupt.json")
-        let broken = "{ not valid json"
-        try broken.write(to: corruptURL, atomically: true, encoding: .utf8)
-        let fallback = ConfigStore(fileURL: corruptURL).load()
-        #expect(fallback == ClamperlConfig())
-        let preserved = try String(contentsOf: corruptURL, encoding: .utf8)
-        #expect(preserved == broken)
-    }
-
-    @Test func approvedAppsEnforces500CapAndDeduplicates() {
-        let many = (0..<600).map { i in
-            ApprovedApp(bundleIdentifier: "com.example.app\(i)", name: "App \(i)", isEnabled: true)
-        }
-        let sanitized = ApprovedApp.sanitized(many)
-        #expect(sanitized.count == ApprovedApp.maxApprovedApps)
-
-        let watcher = AppWatcher(initialApps: sanitized)
-        watcher.add(bundleIdentifier: "com.example.overflow", name: "Overflow")
-        #expect(watcher.approvedApps.count == ApprovedApp.maxApprovedApps)
-    }
-
-    @Test func seriousThermalStateTriggersClosedLidProtection() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 90, isOnACPower: true, isClamshellClosed: true, thermalState: .nominal))
-        engine.startManualSession(duration: .hour1)
-        #expect(engine.isAwake)
-
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 90, isOnACPower: true, isClamshellClosed: true, thermalState: .serious))
-        #expect(!engine.isAwake)
-        #expect(engine.safetyNoticeKind == .thermal)
-    }
-
     @Test func stagedUpdateMustMatchBundleAndBeNewer() throws {
         let fm = FileManager.default
         let app = fm.temporaryDirectory.appendingPathComponent("clamperl-staged-\(UUID().uuidString)/Clamperl.app")
@@ -817,438 +878,52 @@ struct ClamperlTests {
         #expect(!UpdateChecker.isValidSignature(sig, for: zip))
         #expect(!UpdateChecker.isValidSignature("garbage", for: zip, publicKey: pub))
     }
-
-    private func mcpCall(_ server: MCPServer, _ message: [String: Any]) throws -> [String: Any] {
-        let line = try JSONSerialization.data(withJSONObject: message)
-        let reply = try #require(server.handle(line))
-        return try #require(try JSONSerialization.jsonObject(with: reply) as? [String: Any])
-    }
-
-    private func mcpTool(_ server: MCPServer, _ name: String, _ arguments: [String: Any] = [:]) throws -> [String: Any] {
-        let reply = try mcpCall(server, [
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": ["name": name, "arguments": arguments],
-        ])
-        return try #require(reply["result"] as? [String: Any])
-    }
-
-    @Test func mcpHandshakeAndToolList() throws {
-        let server = MCPServer(engine: ClamperlEngine(dryRun: true), version: "9.9.9")
-
-        let initReply = try mcpCall(server, [
-            "jsonrpc": "2.0", "id": "a", "method": "initialize",
-            "params": ["protocolVersion": "2025-03-26", "capabilities": [:], "clientInfo": ["name": "test", "version": "1"]],
-        ])
-        #expect(initReply["id"] as? String == "a")
-        let result = try #require(initReply["result"] as? [String: Any])
-        #expect(result["protocolVersion"] as? String == "2025-03-26")
-        #expect((result["serverInfo"] as? [String: Any])?["version"] as? String == "9.9.9")
-
-        // notifications get no reply
-        let note = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "method": "notifications/initialized"])
-        #expect(server.handle(note) == nil)
-
-        let list = try mcpCall(server, ["jsonrpc": "2.0", "id": 2, "method": "tools/list"])
-        let tools = try #require((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        #expect(tools.compactMap { $0["name"] as? String } == ["get_status", "hold_awake", "release_hold"])
-
-        let unknown = try mcpCall(server, ["jsonrpc": "2.0", "id": 3, "method": "resources/list"])
-        #expect((unknown["error"] as? [String: Any])?["code"] as? Int == -32601)
-
-        let garbage = try #require(server.handle(Data("not json".utf8)))
-        let parsed = try #require(try JSONSerialization.jsonObject(with: garbage) as? [String: Any])
-        #expect((parsed["error"] as? [String: Any])?["code"] as? Int == -32700)
-    }
-
-    @Test func holdsKeepAwakeUntilEveryOneIsGone() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.autoAwakeOnlyOnAC = true
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
-
-        // holds work on battery even with AC-only auto-awake
-        let a = engine.hold(reason: "Tests", seconds: 600)!
-        let b = engine.hold(reason: "Build", seconds: 3600)!
-        #expect(engine.isAwake)
-        #expect(engine.trigger == .holds(["Tests", "Build"]))
-        #expect(engine.remainingSeconds == 3600)
-
-        // one agent finishing doesn't end another's work
-        #expect(engine.releaseHold(id: b.id))
-        #expect(engine.trigger == .holds(["Tests"]))
-        #expect(engine.remainingSeconds == 600)
-        #expect(!engine.releaseHold(id: b.id))
-
-        // re-holding with an id extends that hold
-        #expect(engine.hold(id: a.id, reason: "", seconds: 1200)?.reason == "Tests")
-        #expect(engine.remainingSeconds == 1200)
-        #expect(engine.hold(id: "nope", reason: "x", seconds: 60) == nil)
-
-        // forgotten holds expire on their own
-        engine.expireHoldsForTesting()
-        #expect(!engine.isAwake)
-        #expect(engine.holds.isEmpty)
-        #expect(engine.remainingSeconds == nil)
-    }
-
-    @Test func holdExpiryOnlyDropsThatHold() {
-        let engine = ClamperlEngine(dryRun: true)
-        let a = engine.hold(reason: "Short", seconds: 60)!
-        engine.hold(reason: "Long", seconds: 3600)
-        engine.expireHoldsForTesting([a.id])
-        #expect(engine.trigger == .holds(["Long"]))
-        #expect(engine.remainingSeconds == 3600)
-    }
-
-    @Test func switchOffLeavesHoldsButSafetyCutoffClearsThem() {
-        let engine = ClamperlEngine(dryRun: true)
-        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
-        engine.applyActiveApprovedApps([app])
-        engine.hold(reason: "Agent", seconds: 600)
-        engine.startManualSession(duration: .hour1)
-        #expect(engine.trigger == .manual(.hour1))
-
-        // the toggle only owns the user's session and auto-awake
-        engine.setMasterSwitch(false)
-        #expect(!engine.isManualSession)
-        #expect(engine.isAutoAwakePausedForApps)
-        #expect(engine.trigger == .holds(["Agent"]))
-        #expect(engine.userEndedHolds.isEmpty)
-
-        engine.setMasterSwitch(true)
-        #expect(engine.trigger == .holds(["Agent"]))
-        #expect(engine.areAppsKeepingAwake)
-        engine.setMasterSwitch(true)
-        #expect(engine.trigger == .manual(.indefinite))
-        engine.setMasterSwitch(false)
-        #expect(engine.holds.count == 1)
-
-        engine.expireHoldsForTesting()
-        engine.setMasterSwitch(false)
-        #expect(!engine.isAwake)
-
-        engine.hold(reason: "Agent", seconds: 600)
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 5, isOnACPower: false))
-        #expect(!engine.isAwake)
-        #expect(engine.holds.isEmpty)
-        #expect(engine.safetyNoticeKind == .lowBattery(5))
-        #expect(engine.hold(reason: "Agent", seconds: 600) == nil)
-    }
-
-    @Test func manualSessionTakesPriorityThenHandsBackToHolds() {
-        let engine = ClamperlEngine(dryRun: true)
-        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
-        engine.applyActiveApprovedApps([app])
-        engine.hold(reason: "Build", seconds: 3600)
-        #expect(engine.trigger == .holds(["Build"]))
-
-        engine.startManualSession(duration: .min30)
-        #expect(engine.trigger == .manual(.min30))
-        #expect(engine.remainingSeconds == 1800)
-
-        engine.expireTimerForTesting()
-        #expect(engine.trigger == .holds(["Build"]))
-        #expect(engine.remainingSeconds == 3600)
-
-        engine.expireHoldsForTesting()
-        #expect(engine.trigger == .approvedApps(["Agent"]))
-        #expect(engine.remainingSeconds == nil)
-    }
-
-    @Test func unplugGraceStillExpiresWhileAgentsHold() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.autoAwakeOnlyOnAC = true
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
-        engine.applyActiveApprovedApps([ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)])
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
-        #expect(engine.isInUnplugGrace)
-
-        engine.hold(reason: "Build", seconds: 3600)
-        engine.expireUnplugGraceForTesting()
-        #expect(!engine.isInUnplugGrace)
-        #expect(engine.trigger == .holds(["Build"]))
-        #expect(engine.remainingSeconds == 3600)
-
-        // once the hold ends, the apps don't come back on battery
-        engine.expireHoldsForTesting()
-        #expect(!engine.isAwake)
-    }
-
-    @Test func holdsStillExpireDuringAnIndefiniteSession() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.startManualSession(duration: .indefinite)
-        let hold = engine.hold(reason: "Build", seconds: 600)!
-        #expect(engine.remainingSeconds == nil)
-
-        engine.expireHoldsForTesting([hold.id])
-        #expect(engine.holds.isEmpty)
-        #expect(engine.trigger == .manual(.indefinite))
-
-        // releasing the last hold during grace shows the grace countdown, not the old hold's
-        let grace = ClamperlEngine(dryRun: true)
-        grace.autoAwakeOnlyOnAC = true
-        grace.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
-        grace.applyActiveApprovedApps([ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)])
-        grace.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
-        let b = grace.hold(reason: "Build", seconds: 3600)!
-        grace.releaseHold(id: b.id)
-        #expect((1...300).contains(grace.remainingSeconds ?? 0))
-    }
-
-    @Test func unplugGraceStartsEvenWhileAnAgentHolds() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.autoAwakeOnlyOnAC = true
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
-        engine.applyActiveApprovedApps([ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)])
-        let hold = engine.hold(reason: "Build", seconds: 3600)!
-        #expect(engine.trigger == .holds(["Build"]))
-
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
-        #expect(engine.isInUnplugGrace)
-
-        // the agent finishing doesn't cut the app's grace short
-        engine.releaseHold(id: hold.id)
-        #expect(engine.trigger == .approvedApps(["Agent"]))
-    }
-
-    @Test func pluggingInResumesPausedAutoAwake() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.autoAwakeOnlyOnAC = false
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
-        engine.applyActiveApprovedApps([ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)])
-        engine.setMasterSwitch(false)
-        #expect(!engine.isAwake)
-
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
-        #expect(engine.trigger == .approvedApps(["Agent"]))
-    }
-
-    @Test func userEndedHoldsTellTheAgentInsteadOfReholding() throws {
-        let engine = ClamperlEngine(dryRun: true)
-        let server = MCPServer(engine: engine)
-        let a = engine.hold(reason: "Tests", seconds: 600)!
-        let b = engine.hold(reason: "Build", seconds: 600)!
-
-        engine.releaseHoldFromMenu(id: a.id)
-        #expect(engine.holds.map(\.id) == [b.id])
-        let extend = try mcpTool(server, "hold_awake", ["minutes": 30, "hold_id": a.id])
-        #expect(extend["isError"] as? Bool == true)
-        let extendText = try #require((extend["content"] as? [[String: Any]])?.first?["text"] as? String)
-        #expect(extendText.contains("The user ended hold"))
-        #expect(engine.holds.count == 1)
-        let ended = try #require(server.status()["endedByUser"] as? [[String: Any]])
-        #expect(ended.compactMap { $0["id"] as? String } == [a.id])
-        let release = try mcpTool(server, "release_hold", ["hold_id": a.id])
-        let text = try #require((release["content"] as? [[String: Any]])?.first?["text"] as? String)
-        #expect(text.contains("ended by the user"))
-
-        // switching off isn't ending holds
-        engine.setMasterSwitch(false)
-        #expect(engine.userEndedHolds[b.id] == nil)
-        #expect(engine.holds.map(\.id) == [b.id])
-
-        // an agent releasing its own hold isn't the user's doing
-        let c = engine.hold(reason: "Lint", seconds: 600)!
-        engine.releaseHold(id: c.id)
-        #expect(engine.userEndedHolds[c.id] == nil)
-    }
-
-    @Test func popoverActionsEndOnlyTheirOwnReason() {
-        let engine = ClamperlEngine(dryRun: true)
-        #expect(engine.menuBarIcon == .idle)
-
-        let app = ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)
-        engine.applyActiveApprovedApps([app])
-        let hold = engine.hold(reason: "Build", seconds: 600)!
-        engine.startManualSession(duration: .indefinite)
-        #expect(engine.menuBarIcon == .awake)
-
-        // removing "you" leaves the app and the agent
-        engine.endManualSession()
-        #expect(engine.areAppsKeepingAwake)
-        #expect(engine.holds.count == 1)
-
-        // pausing the apps leaves the agent
-        engine.pauseAutoAwake()
-        #expect(engine.isAutoAwakePausedForApps)
-        #expect(engine.trigger == .holds(["Build"]))
-
-        engine.releaseHoldFromMenu(id: hold.id)
-        #expect(!engine.isAwake)
-        #expect(engine.menuBarIcon == .idle)
-
-        engine.resumeAutoAwake()
-        #expect(engine.trigger == .approvedApps(["Agent"]))
-    }
-
-    @Test func pausedAppsStayVisibleOnBattery() {
-        let engine = ClamperlEngine(dryRun: true)
-        engine.autoAwakeOnlyOnAC = true
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
-        engine.applyActiveApprovedApps([ApprovedApp(bundleIdentifier: "com.example.agent", name: "Agent", isEnabled: true)])
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: false))
-        #expect(engine.isInUnplugGrace)
-
-        // pausing during grace keeps a row with Resume instead of hiding it until plug-in
-        engine.pauseAutoAwake()
-        #expect(engine.isAutoAwakePausedForApps)
-        #expect(!engine.areAppsKeepingAwake)
-        #expect(!engine.isInUnplugGrace)
-        #expect(!engine.isAwake)
-
-        // resuming on battery waits for AC, then comes back on its own
-        engine.resumeAutoAwake()
-        #expect(!engine.isAwake)
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 80, isOnACPower: true))
-        #expect(engine.areAppsKeepingAwake)
-    }
-
-    @Test func mcpHoldTools() throws {
-        let engine = ClamperlEngine(dryRun: true)
-        let server = MCPServer(engine: engine)
-
-        #expect(try mcpTool(server, "hold_awake")["isError"] as? Bool == true)
-        #expect(try mcpTool(server, "hold_awake", ["minutes": 0])["isError"] as? Bool == true)
-        #expect(try mcpTool(server, "hold_awake", ["minutes": 5, "hold_id": "nope"])["isError"] as? Bool == true)
-
-        #expect(try mcpTool(server, "hold_awake", ["minutes": 30, "reason": "Tests"])["isError"] as? Bool == false)
-        #expect(try mcpTool(server, "hold_awake", ["minutes": 90, "reason": "Build"])["isError"] as? Bool == false)
-        let ids = engine.holds.map(\.id)
-        #expect(ids.count == 2)
-
-        let status = server.status()
-        #expect(status["trigger"] as? String == "holds")
-        let holds = try #require(status["holds"] as? [[String: Any]])
-        #expect(holds.compactMap { $0["reason"] as? String } == ["Tests", "Build"])
-
-        #expect(try mcpTool(server, "hold_awake", ["minutes": 120, "hold_id": ids[0]])["isError"] as? Bool == false)
-        #expect(engine.remainingSeconds == 7200)
-
-        let released = try mcpTool(server, "release_hold", ["hold_id": ids[0]])
-        let text = try #require((released["content"] as? [[String: Any]])?.first?["text"] as? String)
-        #expect(text.contains("1 other hold"))
-        #expect(engine.isAwake)
-
-        _ = try mcpTool(server, "release_hold", ["hold_id": ids[1]])
-        #expect(!engine.isAwake)
-        // releasing twice is harmless
-        #expect(try mcpTool(server, "release_hold", ["hold_id": ids[1]])["isError"] as? Bool == false)
-
-        let unknown = try mcpCall(server, [
-            "jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": ["name": "nope"],
-        ])
-        #expect((unknown["error"] as? [String: Any])?["code"] as? Int == -32602)
-    }
-
-    @Test func mcpHoldBlockedByLowBattery() throws {
-        let engine = ClamperlEngine(dryRun: true)
-        let server = MCPServer(engine: engine)
-        engine.applyPowerSnapshot(PowerSnapshot(batteryPercent: 5, isOnACPower: false))
-
-        #expect(try mcpTool(server, "hold_awake", ["minutes": 30])["isError"] as? Bool == true)
-        #expect(!engine.isAwake)
-        #expect(engine.holds.isEmpty)
-    }
-
-    // nonisolated so the main actor stays free for the server's main-queue hop
-    @Test nonisolated func mcpSocketRoundTrip() async throws {
-        let path = NSTemporaryDirectory() + "clamperl-\(UUID().uuidString.prefix(8)).sock"
-        let handler = await MainActor.run { MCPServer(engine: ClamperlEngine(dryRun: true)) }
-        let server = try #require(MCPSocketServer(handler: handler, path: path))
-        defer { server.stop() }
-        // a second instance must not steal a live socket
-        #expect(MCPSocketServer(handler: handler, path: path) == nil)
-
-        let fd = try #require(MCPSocket.connect(to: path))
-        defer { close(fd) }
-        #expect(MCPSocket.writeAll(fd, Data("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n".utf8)))
-
-        var chunk = [UInt8](repeating: 0, count: 1024)
-        let n = read(fd, &chunk, chunk.count)
-        try #require(n > 0)
-        #expect(chunk[n - 1] == 0x0A)
-        let reply = try #require(try JSONSerialization.jsonObject(with: Data(chunk[0..<n])) as? [String: Any])
-        #expect(reply["id"] as? Int == 7)
-        #expect(reply["result"] as? [String: Any] != nil)
-    }
 }
 
-// MARK: - Audit & crash logging
 
+// TEST_RUNNER_CLAMPERL_SNAPSHOTS=/some/dir ./scripts/test.sh writes the popover and settings as pngs to look at
 @MainActor
-struct AuditLoggingTests {
-    private func temporaryDirectory() -> URL {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("clamperl-tests-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory
+struct Snapshots {
+    @Test func render() throws {
+        guard let dir = ProcessInfo.processInfo.environment["CLAMPERL_SNAPSHOTS"] else { return }
+        let out = URL(fileURLWithPath: dir, isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+
+        let idle = Rig()
+        let busy = Rig()
+        busy.power(power(ac: true))
+        busy.openApp()
+        busy.engine.hold(reason: "Running test suite", seconds: 45 * 60)
+        busy.engine.keepAwake()
+        let low = Rig()
+        low.power(power(15))
+        low.engine.keepAwake()
+
+        for (name, rig) in [("idle", idle), ("busy", busy), ("low", low)] {
+            for dark in [true, false] {
+                capture(MenuBarPopoverView(engine: rig.engine).background(dark ? Color(white: 0.16) : Color(white: 0.93)),
+                        dark: dark, to: out.appendingPathComponent("popover-\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
+        capture(SettingsView(engine: busy.engine), dark: true, to: out.appendingPathComponent("settings-dark.png"))
+        capture(SettingsView(engine: idle.engine), dark: false, to: out.appendingPathComponent("settings-light.png"))
     }
 
-    @Test func auditLogWritesJsonlAndPrunesOldDays() throws {
-        let directory = temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let now = Date()
-        let calendar = Calendar.current
-        let oldDay = AuditLog.dayKey(calendar.date(byAdding: .day, value: -10, to: now)!, calendar: calendar)
-        let keptDay = AuditLog.dayKey(calendar.date(byAdding: .day, value: -6, to: now)!, calendar: calendar)
-        let oldURL = AuditLog.fileURL(in: directory, day: oldDay)
-        let keptURL = AuditLog.fileURL(in: directory, day: keptDay)
-        try "old\n".write(to: oldURL, atomically: true, encoding: .utf8)
-        try "kept\n".write(to: keptURL, atomically: true, encoding: .utf8)
-
-        let log = AuditLog(directory: directory, enabled: true, clock: { now })
-        log.record(.holdOpen, id: "abc123", reason: "Running tests", sec: 600, holds: 1)
-        log.flushSync()
-
-        let todayURL = AuditLog.fileURL(in: directory, day: AuditLog.dayKey(now, calendar: calendar))
-        let text = try String(contentsOf: todayURL, encoding: .utf8)
-        let line = try #require(text.split(separator: "\n").first)
-        let event = try JSONDecoder().decode(AuditEvent.self, from: Data(line.utf8))
-
-        #expect(event.ev == "hold.open")
-        #expect(event.id == "abc123")
-        #expect(event.reason == "Running tests")
-        #expect(event.sec == 600)
-        #expect(event.holds == 1)
-        #expect(event.ts.isEmpty == false)
-        #expect(!FileManager.default.fileExists(atPath: oldURL.path))
-        #expect(FileManager.default.fileExists(atPath: keptURL.path))
-    }
-
-    @Test func samplingAdaptsToAwakeState() {
-        let now = Date()
-        #expect(!AuditLog.shouldSample(now: now, lastSample: now.addingTimeInterval(-30), awake: true))
-        #expect(AuditLog.shouldSample(now: now, lastSample: now.addingTimeInterval(-61), awake: true))
-        #expect(!AuditLog.shouldSample(now: now, lastSample: now.addingTimeInterval(-61), awake: false))
-        #expect(AuditLog.shouldSample(now: now, lastSample: now.addingTimeInterval(-301), awake: false))
-    }
-
-    @Test func crashRecoveryReadsPreviousRunArtifacts() throws {
-        let directory = temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let now = Date()
-        let marker: [String: Any] = [
-            "pid": Int32.max,
-            "startedAt": now.addingTimeInterval(-3_600).timeIntervalSince1970,
-            "version": "1.2.3",
-        ]
-        try JSONSerialization.data(withJSONObject: marker)
-            .write(to: directory.appendingPathComponent(CrashReporter.runMarkerName), options: .atomic)
-
-        let crashURL = directory.appendingPathComponent("crash-100-4242.log")
-        try """
-        ---
-        kind=signal
-        signal=SIGSEGV
-        pid=4242
-        """.write(to: crashURL, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: crashURL.path)
-
-        let recovery = try #require(CrashReporter.inspect(in: directory, now: now))
-        #expect(recovery.previousVersion == "1.2.3")
-        #expect(recovery.signals == ["SIGSEGV"])
-        #expect(recovery.files.contains("crash-100-4242.log"))
-        #expect(recovery.detail.contains("SIGSEGV"))
+    private func capture(_ view: some View, dark: Bool, to url: URL) {
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, dark ? .dark : .light))
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: host.frame.width, height: host.frame.height),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        // screencapture needs screen recording rights the test runner doesn't have, so draw the view instead
+        // (stock glass needs WindowServer, so it shows flat here)
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        }
+        window.orderOut(nil)
     }
 }

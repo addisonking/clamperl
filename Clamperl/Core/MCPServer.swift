@@ -58,10 +58,6 @@ final class MCPServer {
 
     // MARK: - Tools
 
-    static let durations: [String: SessionDuration] = [
-        "30m": .min30, "1h": .hour1, "2h": .hour2, "4h": .hour4, "indefinite": .indefinite,
-    ]
-
     static let tools: [[String: Any]] = [
         [
             "name": "get_status",
@@ -115,11 +111,11 @@ final class MCPServer {
                 return toolResult("Too many holds. Release finished ones first.", isError: true)
             }
             guard let hold = engine.hold(id: id, reason: arguments["reason"] as? String ?? "", seconds: minutes * 60) else {
-                return toolResult("Couldn't hold: \(engine.safetyNotice ?? "blocked by a safety rule").", isError: true)
+                return toolResult("Couldn't hold: \(engine.safetyNotice?.message ?? "blocked by a safety rule").", isError: true)
             }
             var message = "\(id == nil ? "Holding" : "Extended hold") \(hold.id) for \(minutes)m. Call release_hold with hold_id \"\(hold.id)\" when done."
-            if !engine.hasPasswordlessPmset {
-                message += " Lid-closed awake isn't set up, so closing the lid will still sleep. Install it from Clamperl Settings → Lid-closed awake."
+            if !engine.hasLidHelper {
+                message += " Lid-closed awake isn't set up, so closing the lid will still sleep. Set it up from Clamperl Settings > Lid Closed."
             }
             return toolResult(message)
         case "release_hold":
@@ -133,7 +129,7 @@ final class MCPServer {
             if others > 0 {
                 return toolResult("Released. \(others) other hold\(others == 1 ? "" : "s") still keeping the Mac awake.")
             }
-            return toolResult(engine.isAwake ? "Released. Still awake: \(engine.trigger.badgeText)." : "Released. Nothing else is holding the Mac awake.")
+            return toolResult(engine.isAwake ? "Released. Still awake: \(engine.statusText)." : "Released. Nothing else is holding the Mac awake.")
         default:
             return nil
         }
@@ -160,25 +156,17 @@ final class MCPServer {
         let power = engine.power
         var status: [String: Any] = [
             "awake": engine.isAwake,
-            "reason": engine.trigger.badgeText,
-            "lidClosedAwakeInstalled": engine.hasPasswordlessPmset,
+            "reason": engine.statusText,
+            "trigger": engine.isAwake ? engine.plan.sources[0].kind : "inactive",
+            "lidClosedAwakeInstalled": engine.hasLidHelper,
             "onACPower": power.isOnACPower,
             "lidClosed": power.isClamshellClosed,
             "externalDisplay": power.hasExternalDisplay,
             "thermalState": power.thermalState.label,
-            "lowBatteryCutoffPercent": engine.lowBatteryCutoff,
+            "lowBatteryCutoffPercent": Plan.lowBatteryCutoff,
         ]
-        switch engine.trigger {
-        case .inactive:
-            status["trigger"] = "inactive"
-        case .manual(let duration):
-            status["trigger"] = "manual"
-            status["duration"] = Self.durations.first { $0.value == duration }?.key
-        case .holds:
-            status["trigger"] = "holds"
-        case .approvedApps(let names):
-            status["trigger"] = "approved_apps"
-            status["apps"] = names
+        if engine.areAppsKeepingAwake {
+            status["apps"] = engine.activeApps.map(\.name)
         }
         if !engine.holds.isEmpty {
             status["holds"] = engine.holds.map { hold -> [String: Any] in
@@ -187,20 +175,17 @@ final class MCPServer {
         }
         if !engine.userEndedHolds.isEmpty {
             status["endedByUser"] = engine.userEndedHolds.sorted { $0.value > $1.value }.map { id, endedAt -> [String: Any] in
-                ["id": id, "endedAt": ISO8601DateFormatter().string(from: endedAt)]
+                ["id": id, "endedAt": endedAt.formatted(.iso8601)]
             }
-        }
-        if let remaining = engine.remainingSeconds {
-            status["remainingSeconds"] = remaining
         }
         if power.hasBattery {
             status["batteryPercent"] = power.batteryPercent
             status["charging"] = power.isCharging
         }
         if let notice = engine.safetyNotice {
-            status["safetyNotice"] = notice
+            status["safetyNotice"] = notice.message
         }
-        if engine.isAutoAwakePausedForApps {
+        if engine.areAppsPaused {
             status["autoAwakePaused"] = true
         }
         return status

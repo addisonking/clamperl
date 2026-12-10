@@ -39,38 +39,38 @@ struct MenuBarPopoverView: View {
                 // button and "you" row share one slot and crossfade, so nothing above shifts
                 ZStack {
                     Button {
-                        engine.startManualSession(duration: .indefinite)
+                        engine.keepAwake()
                     } label: {
                         Text("Keep Awake")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.glass)
                     .help("Keep your Mac awake until you stop it")
-                    .opacity(engine.isManualSession ? 0 : 1)
-                    .scaleEffect(engine.isManualSession ? 0.97 : 1)
-                    .allowsHitTesting(!engine.isManualSession)
-                    .disabled(engine.isManualSession)
-                    .accessibilityHidden(engine.isManualSession)
+                    .opacity(engine.isUserKeepingAwake ? 0 : 1)
+                    .scaleEffect(engine.isUserKeepingAwake ? 0.97 : 1)
+                    .allowsHitTesting(!engine.isUserKeepingAwake)
+                    .disabled(engine.isUserKeepingAwake)
+                    .accessibilityHidden(engine.isUserKeepingAwake)
 
-                    SourceRow(title: "You", detail: "until you stop", tooltip: "You're keeping your Mac awake until you stop it", removeHelp: "Stop keeping awake", remove: { engine.endManualSession() }) {
+                    SourceRow(title: "You", detail: "until you stop", tooltip: "You're keeping your Mac awake until you stop it", removeHelp: "Stop keeping awake", remove: { engine.stopKeepingAwake() }) {
                         Image(systemName: "person.fill")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
-                    .opacity(engine.isManualSession ? 1 : 0)
-                    .offset(y: engine.isManualSession ? 0 : 3)
-                    .allowsHitTesting(engine.isManualSession)
-                    .disabled(!engine.isManualSession)
-                    .accessibilityHidden(!engine.isManualSession)
+                    .opacity(engine.isUserKeepingAwake ? 1 : 0)
+                    .offset(y: engine.isUserKeepingAwake ? 0 : 3)
+                    .allowsHitTesting(engine.isUserKeepingAwake)
+                    .disabled(!engine.isUserKeepingAwake)
+                    .accessibilityHidden(!engine.isUserKeepingAwake)
                 }
                 .frame(height: 28)
                 .padding(.top, hasOtherSources ? 4 : 0)
-                .animation(.smooth(duration: 0.25), value: engine.isManualSession)
+                .animation(.smooth(duration: 0.25), value: engine.isUserKeepingAwake)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
 
-            if let notice = engine.safetyNotice {
+            if let notice = engine.safetyNotice?.message {
                 Divider()
                     .padding(.horizontal, 12)
 
@@ -93,12 +93,12 @@ struct MenuBarPopoverView: View {
                 .padding(.vertical, 7)
             }
 
-            if !engine.hasPasswordlessPmset || engine.updateChecker.availableRelease != nil {
+            if !engine.hasLidHelper || engine.updateChecker.availableRelease != nil {
                 Divider()
                     .padding(.horizontal, 12)
 
                 VStack(spacing: 6) {
-                    if !engine.hasPasswordlessPmset {
+                    if !engine.hasLidHelper {
                         actionRow(
                             "Lid-closed helper",
                             subtitle: "Not set up",
@@ -127,39 +127,39 @@ struct MenuBarPopoverView: View {
     }
 
     private var hasOtherSources: Bool {
-        engine.areAppsKeepingAwake || !engine.holds.isEmpty || engine.isAutoAwakePausedForApps
+        engine.areAppsKeepingAwake || !engine.holds.isEmpty || engine.areAppsPaused
     }
 
     @ViewBuilder
     private var sources: some View {
         if engine.areAppsKeepingAwake {
-            let names = engine.activeApprovedApps.map(\.name)
+            let names = engine.activeApps.map(\.name)
             SourceRow(
                 title: names.first ?? "",
                 detail: names.count > 1 ? "+\(names.count - 1)" : nil,
                 trailing: graceCountdown,
                 tooltip: "Kept awake while \(names.joined(separator: ", ")) \(names.count == 1 ? "is" : "are") open",
                 removeHelp: "Pause until you reopen the app or plug in",
-                remove: engine.pauseAutoAwake
+                remove: engine.pauseApps
             ) {
                 firstAppIcon
             }
         }
 
-        if engine.isAutoAwakePausedForApps {
+        if engine.areAppsPaused {
             HStack(spacing: 6) {
                 Image(systemName: "pause.circle.fill")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .frame(width: 18)
-                Text(engine.activeApprovedApps.first?.name ?? "")
+                Text(engine.activeApps.first?.name ?? "")
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Text("paused")
                     .foregroundStyle(.secondary)
                     .fixedSize()
                 Spacer(minLength: 4)
-                Button("Resume", action: engine.resumeAutoAwake)
+                Button("Resume", action: engine.resumeApps)
                     .buttonStyle(.glass)
                     .controlSize(.small)
             }
@@ -173,7 +173,7 @@ struct MenuBarPopoverView: View {
                 title: hold.reason,
                 tooltip: "An agent is keeping your Mac awake until it's done (\(Self.latest(hold.expiresAt)) at the latest)",
                 removeHelp: "Stop keeping awake for this agent",
-                remove: { engine.releaseHoldFromMenu(id: hold.id) }
+                remove: { engine.releaseHold(id: hold.id, byUser: true) }
             ) {
                 Image(systemName: "apple.terminal")
                     .font(.system(size: 13))
@@ -190,7 +190,7 @@ struct MenuBarPopoverView: View {
     }
 
     private var graceCountdown: Text? {
-        guard engine.isInUnplugGrace, let end = engine.unplugGraceEndDate else { return nil }
+        guard engine.isInUnplugGrace, let end = engine.unplugGraceEnd else { return nil }
         return Text(timerInterval: Date.now...max(end, .now), countsDown: true)
             .font(.system(size: 11.5).monospacedDigit())
             .foregroundStyle(.orange)
@@ -205,7 +205,7 @@ struct MenuBarPopoverView: View {
 
     @ViewBuilder
     private var firstAppIcon: some View {
-        if let app = engine.activeApprovedApps.first, let icon = engine.appWatcher.icon(for: app.bundleIdentifier) {
+        if let app = engine.activeApps.first, let icon = engine.appWatcher.icon(for: app.bundleIdentifier) {
             Image(nsImage: icon)
                 .resizable()
                 .frame(width: 18, height: 18)

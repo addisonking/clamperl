@@ -71,11 +71,8 @@ enum PrivilegedPmset {
     dir="$1"
     sleep 30
     /usr/bin/pgrep -xq Clamperl && exit 0
-    for pair in disablesleep:clamshell-active lowpowermode:lowpower-active; do
-      marker="$dir/${pair#*:}"
-      [ -f "$marker" ] || continue
-      /usr/bin/sudo -n /usr/bin/pmset -a "${pair%%:*}" 0 && rm -f "$marker"
-    done
+    [ -f "$dir/clamshell-active" ] || exit 0
+    /usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0 && rm -f "$dir/clamshell-active"
     """
 
     nonisolated static func installRestoreAgent() {
@@ -93,10 +90,6 @@ enum PrivilegedPmset {
             withIntermediateDirectories: true
         )
         try? data.write(to: restoreAgentURL, options: .atomic)
-    }
-
-    nonisolated static func shellQuote(_ s: String) -> String {
-        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     nonisolated static func removeRestoreAgent() {
@@ -135,9 +128,10 @@ enum PrivilegedPmset {
     // name check too, so a pid reused after a crash or reboot doesn't block recovery
     nonisolated static func isLiveClamperl(_ pid: pid_t) -> Bool {
         guard pid > 0, pid != getpid(), kill(pid, 0) == 0 else { return false }
-        var name = [CChar](repeating: 0, count: 256)
-        guard proc_name(pid, &name, UInt32(name.count)) > 0 else { return false }
-        return String(cString: name) == ProcessInfo.processInfo.processName
+        var name = [UInt8](repeating: 0, count: 256)
+        let length = proc_name(pid, &name, UInt32(name.count))
+        guard length > 0 else { return false }
+        return String(decoding: name.prefix(Int(length)), as: UTF8.self) == ProcessInfo.processInfo.processName
     }
 
     /// Spawns a shell that waits for this process to die, then resets `key` if we still own the marker.

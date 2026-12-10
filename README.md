@@ -5,7 +5,7 @@
 
 # Clamperl
 
-A small native macOS 27 menu bar app that keeps your MacBook awake with the lid closed while agents run, with battery, dock, and brightness safeguards.
+A small native macOS 27 menu bar app that keeps your MacBook awake with the lid closed while agents run. It darkens the screen while shut and lets the Mac sleep at 15% battery or when it gets too hot.
 
 **Agent setup prompt:** `Clone https://github.com/addisonking/clamperl and check out the latest release tag, build Clamperl.app with xcodegen + xcodebuild, install it to /Applications, and run ./scripts/setup-clamshell.sh so it can safely keep my Mac awake with the lid closed.`
 
@@ -30,4 +30,4 @@ Tools:
 - `release_hold(hold_id)`: give a hold back. Succeeds even if it already expired or you ended it.
 - `get_status()`: what is keeping the Mac awake, every hold with time left, and battery, power, lid, and thermal state. Every tool reply includes this.
 
-Holds show in the popover by their reason. End one with its x and any later `hold_awake` with that id fails with a message saying you ended it, so agents don't quietly re-hold. A battery or thermal cutoff clears every hold at once, and restarting Clamperl forgets them all. Closing the lid still sleeps until you install Settings > Lid-closed awake.
+Holds show in the popover by their reason. End one with its x and any later `hold_awake` with that id fails with a message saying you ended it, so agents don't quietly re-hold. A battery or thermal cutoff clears every hold at once, and restarting Clamperl forgets them all. Closing the lid still sleeps until you set up Settings > Lid Closed.
