@@ -4,11 +4,8 @@ import IOKit.pwr_mgt
 
 @MainActor
 final class SleepController {
-    private var systemAssertionID: IOPMAssertionID = 0
-    private var displayAssertionID: IOPMAssertionID = 0
-    private var currentKeepDisplayAwake = false
+    private var assertionID: IOPMAssertionID = 0
     private var watchdogProcess: Process?
-    private(set) var isHoldingAssertion = false
     private(set) var isClamshellOverrideActive = false
     private(set) var hasPasswordlessPmset = false
 
@@ -27,53 +24,23 @@ final class SleepController {
         }
     }
 
-    /// Idempotently acquires sleep assertions and lid-closed override.
-    /// Never drops `disablesleep 1` mid-session if already active.
-    func engage(reason: String, keepDisplayAwake: Bool, allowLidClosed: Bool) {
-        if systemAssertionID == 0 {
-            var id: IOPMAssertionID = 0
-            let sysStatus = IOPMAssertionCreateWithName(
-                kIOPMAssertionTypePreventSystemSleep as CFString,
-                IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                "Clamperl: \(reason)" as CFString,
-                &id
-            )
-            if sysStatus == kIOReturnSuccess {
-                systemAssertionID = id
-            } else {
-                var fallbackID: IOPMAssertionID = 0
-                let fallbackStatus = IOPMAssertionCreateWithName(
-                    kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
-                    IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                    "Clamperl: \(reason)" as CFString,
-                    &fallbackID
-                )
-                if fallbackStatus == kIOReturnSuccess {
-                    systemAssertionID = fallbackID
-                } else {
-                    ClamperlLog.sleep.error("sleep assertion failed: \(sysStatus, privacy: .public)/\(fallbackStatus, privacy: .public)")
-                }
-            }
-        }
-
-        if keepDisplayAwake && displayAssertionID == 0 {
+    /// Holds the sleep assertion, plus `disablesleep 1` so a closed lid doesn't sleep. Idempotent, and never drops
+    /// `disablesleep` mid-session while it should stay on.
+    func engage(allowLidClosed: Bool) {
+        if assertionID == 0 {
             var id: IOPMAssertionID = 0
             let status = IOPMAssertionCreateWithName(
-                kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+                kIOPMAssertionTypePreventSystemSleep as CFString,
                 IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                "Clamperl Display: \(reason)" as CFString,
+                "Clamperl is keeping your Mac awake" as CFString,
                 &id
             )
             if status == kIOReturnSuccess {
-                displayAssertionID = id
+                assertionID = id
+            } else {
+                ClamperlLog.sleep.error("sleep assertion failed: \(status, privacy: .public)")
             }
-        } else if !keepDisplayAwake && displayAssertionID != 0 {
-            IOPMAssertionRelease(displayAssertionID)
-            displayAssertionID = 0
         }
-
-        currentKeepDisplayAwake = keepDisplayAwake
-        isHoldingAssertion = systemAssertionID != 0
 
         if allowLidClosed && hasPasswordlessPmset && !isClamshellOverrideActive {
             // marker first so a crash right after the pmset call still gets recovered
@@ -92,17 +59,10 @@ final class SleepController {
     }
 
     func release() {
-        if systemAssertionID != 0 {
-            IOPMAssertionRelease(systemAssertionID)
-            systemAssertionID = 0
+        if assertionID != 0 {
+            IOPMAssertionRelease(assertionID)
+            assertionID = 0
         }
-        if displayAssertionID != 0 {
-            IOPMAssertionRelease(displayAssertionID)
-            displayAssertionID = 0
-        }
-        currentKeepDisplayAwake = false
-        isHoldingAssertion = false
-
         if isClamshellOverrideActive {
             Self.disableSleepInBackground()
             isClamshellOverrideActive = false
@@ -140,7 +100,7 @@ final class SleepController {
 
         let cmd = """
         tmp=$(mktemp /etc/sudoers.d/.clamperl.XXXXXX) && \
-        printf '%s ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0\\n%s ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1\\n%s ALL=(root) NOPASSWD: /usr/bin/pmset -a lowpowermode 0\\n%s ALL=(root) NOPASSWD: /usr/bin/pmset -a lowpowermode 1\\n' '\(user)' '\(user)' '\(user)' '\(user)' > "$tmp" && \
+        printf '%s ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0\\n%s ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1\\n' '\(user)' '\(user)' > "$tmp" && \
         chmod 0440 "$tmp" && \
         visudo -cf "$tmp" && \
         mv "$tmp" /etc/sudoers.d/clamperl || { rm -f "$tmp"; exit 1; }
@@ -156,12 +116,8 @@ final class SleepController {
 
     /// Restores sleep, removes the login restore agent, and deletes the sudoers rule (admin prompt).
     func uninstallClamshellHelper() -> Bool {
-        // restore as root in the same prompt, since sudo -n stops working once the rule is gone.
-        // low power is only reset if Clamperl turned it on, so a user's own setting is left alone
-        let lowPowerMarker = PrivilegedPmset.shellQuote(PrivilegedPmset.markerURL("lowpower-active").path)
-        let cmd = "/usr/bin/pmset -a disablesleep 0 && "
-            + "{ [ ! -f \(lowPowerMarker) ] || /usr/bin/pmset -a lowpowermode 0; } && "
-            + "rm -f /etc/sudoers.d/clamperl"
+        // restore as root in the same prompt, since sudo -n stops working once the rule is gone
+        let cmd = "/usr/bin/pmset -a disablesleep 0 && rm -f /etc/sudoers.d/clamperl"
         let escaped = cmd.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         var error: NSDictionary?
@@ -173,7 +129,6 @@ final class SleepController {
         isClamshellOverrideActive = false
         release()
         PrivilegedPmset.removeMarker(Self.markerURL)
-        PrivilegedPmset.removeMarker(PrivilegedPmset.markerURL("lowpower-active"))
         PrivilegedPmset.removeRestoreAgent()
         hasPasswordlessPmset = Self.checkPasswordlessPmset()
         return true

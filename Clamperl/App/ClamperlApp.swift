@@ -61,35 +61,12 @@ struct ClamperlApp: App {
         if args.contains("--mcp") {
             MCPBridge.run()
         }
-        if let idx = args.firstIndex(of: "--snapshot"), idx + 1 < args.count {
-            SnapshotRenderer.renderAll(to: args[idx + 1])
-            exit(0)
-        }
-        if let idx = args.firstIndex(of: "--snapshot-edge-cases"), idx + 1 < args.count {
-            SnapshotRenderer.renderEdgeCases(to: args[idx + 1])
-            exit(0)
-        }
-        if let idx = args.firstIndex(of: "--record-demo"), idx + 1 < args.count {
-            SnapshotRenderer.recordDemoFrames(to: args[idx + 1])
-            exit(0)
-        }
-
         let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        var crashRecovery: CrashRecovery?
+        let created = isTesting
+            ? ClamperlEngine(hardware: FakeHardware())
+            : ClamperlEngine(hardware: SystemHardware(), configStore: ConfigStore(), log: EventLog(directory: EventLog.defaultDirectory))
         if !isTesting {
-            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
-            crashRecovery = CrashReporter.install(in: AuditLog.defaultDirectory, version: version)
-        }
-        let created = ClamperlEngine(demoMode: isTesting)
-        if let crashRecovery {
-            created.audit.record(
-                .crashRecovered,
-                detail: crashRecovery.detail,
-                version: crashRecovery.previousVersion,
-                files: crashRecovery.files,
-                count: crashRecovery.files.count
-            )
-            ClamperlLog.crash.fault("previous run: \(crashRecovery.detail, privacy: .public)")
+            created.start()
         }
         let mcp = isTesting ? nil : MCPSocketServer(
             handler: MCPServer(engine: created, version: created.updateChecker.currentVersion)

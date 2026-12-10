@@ -240,14 +240,6 @@ final class UpdateChecker {
         }
     }
 
-    func setStatusMessageForTesting(_ message: String?) {
-        statusMessage = message
-    }
-
-    func setAvailableReleaseForTesting(_ release: ReleaseInfo?) {
-        availableRelease = release
-    }
-
     enum UpdateError: Error {
         case downloadFailed
         case unpackFailed

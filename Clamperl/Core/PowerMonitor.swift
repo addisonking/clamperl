@@ -9,20 +9,13 @@ struct PowerSnapshot: Equatable, Sendable {
     var hasBattery: Bool = true
     var isOnACPower: Bool = true
     var isCharging: Bool = false
-    var adapterWatts: Int? = nil
-    var isThunderboltDocked: Bool = false
     var hasExternalDisplay: Bool = false
     var isClamshellClosed: Bool = false
     var thermalState: ProcessInfo.ThermalState = .nominal
 
-    var powerSummary: String {
-        if isThunderboltDocked {
-            return adapterWatts.map { "Dock · \($0)W" } ?? "Thunderbolt Dock"
-        }
-        if isOnACPower {
-            return adapterWatts.map { "AC · \($0)W" } ?? "Plugged In"
-        }
-        return "Battery · \(batteryPercent)%"
+    // docked to a monitor on power: macOS keeps a closed mac awake on its own, so clamperl steps aside
+    var isNativeClamshell: Bool {
+        isOnACPower && hasExternalDisplay
     }
 
     var isThermallyCritical: Bool {
@@ -34,7 +27,7 @@ struct PowerSnapshot: Equatable, Sendable {
 final class PowerMonitor {
     private(set) var snapshot = PowerSnapshot()
     var onChange: ((PowerSnapshot, PowerSnapshot) -> Void)?
-    var onPoll: ((PowerSnapshot) -> Void)?
+    var onPoll: (() -> Void)?
 
     private var powerSourceRunLoopSource: CFRunLoopSource?
     private var clamshellNotifyPort: IONotificationPortRef?
@@ -81,7 +74,7 @@ final class PowerMonitor {
             }
         )
 
-        // Lightweight poll for Thunderbolt port changes, and a backstop if a clamshell notification is ever missed
+        // backstop in case a clamshell or power notification is ever missed
         let timer = Timer(timeInterval: 3.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
@@ -117,12 +110,7 @@ final class PowerMonitor {
         next.hasBattery = battery.hasBattery
         next.isOnACPower = battery.isOnAC
         next.isCharging = battery.isCharging
-        next.adapterWatts = Self.readAdapterWatts()
         next.hasExternalDisplay = Self.detectExternalDisplay()
-        next.isThunderboltDocked = Self.detectThunderboltDock(
-            isOnAC: next.isOnACPower,
-            hasExternalDisplay: next.hasExternalDisplay
-        )
         next.isClamshellClosed = Self.readClamshellClosed()
         next.thermalState = ProcessInfo.processInfo.thermalState
 
@@ -130,7 +118,7 @@ final class PowerMonitor {
         if next != previous {
             onChange?(previous, next)
         }
-        onPoll?(next)
+        onPoll?()
     }
 
     // reacts to the lid right away instead of waiting up to 3s for the poll (screen sat black on lid open)
@@ -186,13 +174,6 @@ final class PowerMonitor {
         return (100, false, true, false)
     }
 
-    private static func readAdapterWatts() -> Int? {
-        guard let details = IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any] else {
-            return nil
-        }
-        return details[kIOPSPowerAdapterWattsKey] as? Int
-    }
-
     private static func detectExternalDisplay() -> Bool {
         var displayCount: UInt32 = 0
         CGGetOnlineDisplayList(0, nil, &displayCount)
@@ -208,31 +189,6 @@ final class PowerMonitor {
             }
             return CGDisplayIsBuiltin(CGDirectDisplayID(num.uint32Value)) == 0
         }
-    }
-
-    private static func detectThunderboltDock(isOnAC: Bool, hasExternalDisplay: Bool) -> Bool {
-        guard isOnAC else { return false }
-        // Check IORegistry for any external Thunderbolt 3/4/5 device (Route String != 0; host routers are 0)
-        var iterator: io_iterator_t = 0
-        if let matching = IOServiceMatching("IOThunderboltSwitch"),
-           IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS {
-            defer { IOObjectRelease(iterator) }
-            while true {
-                let service = IOIteratorNext(iterator)
-                guard service != 0 else { break }
-                defer { IOObjectRelease(service) }
-                if let route = IORegistryEntryCreateCFProperty(
-                    service,
-                    "Route String" as CFString,
-                    kCFAllocatorDefault,
-                    0
-                )?.takeRetainedValue() as? NSNumber, route.uint64Value != 0 {
-                    return true
-                }
-            }
-        }
-        // Fallback: AC power + external display behaves identically to a dock setup
-        return isOnAC && hasExternalDisplay
     }
 
     private static func readClamshellClosed() -> Bool {
