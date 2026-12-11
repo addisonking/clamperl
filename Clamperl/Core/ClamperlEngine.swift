@@ -44,7 +44,7 @@ enum SafetyNotice: Equatable, Sendable {
 }
 
 // the menu bar only says whether the mac is staying awake; the popover says why
-enum MenuBarIcon: Equatable, Sendable {
+enum MenuBarIcon: Hashable, Sendable {
     case idle
     case awake
     case aboutToSleep
@@ -141,6 +141,7 @@ final class ClamperlEngine {
     // set once per lid close, so a user who unmutes isn't fought
     private var hasMutedThisClose = false
     private var timer: Timer?
+    private var timerFireDate: Date?
     private var hasShutDown = false
 
     // tests move the clock instead of waiting
@@ -383,10 +384,12 @@ final class ClamperlEngine {
             // the last approved app just quit: keep counting it for a moment in case it's relaunching
         } else {
             appRelaunchEnd = nil
-            state.activeApps = running
+            if state.activeApps != running {
+                state.activeApps = running
+            }
         }
         if state.activeApps.isEmpty {
-            state.areAppsPaused = false
+            if state.areAppsPaused { state.areAppsPaused = false }
             clearUnplugGrace()
         }
         if let notice = safetyNotice, !stillApplies(notice) {
@@ -417,7 +420,9 @@ final class ClamperlEngine {
 
     private func apply(_ next: Plan) {
         let previous = plan
-        plan = next
+        if next != previous {
+            plan = next
+        }
         if previous.isAwake != next.isAwake || (next.isAwake && previous.sources != next.sources) {
             log.log("awake", ["awake": next.isAwake, "reasons": next.sources.map(\.label)])
         }
@@ -425,7 +430,7 @@ final class ClamperlEngine {
         let power = state.power
         hardware.setAwake(next.isAwake, lidOverride: next.lidOverride)
 
-        let dimmed = hardware.setDimmed(next.dim, sampling: next.isAwake && !power.isNativeClamshell)
+        let dimmed = hardware.setDimmed(next.dim, sampling: next.isAwake && !next.dim && !power.isNativeClamshell)
         if dimmed != isDimmed {
             isDimmed = dimmed
             log.log("dim", ["dimmed": dimmed])
@@ -454,18 +459,28 @@ final class ClamperlEngine {
         log.log("grace.end")
     }
 
+    var nextDeadline: Date? {
+        let candidates = state.holds.map(\.expiresAt) + [state.unplugGraceEnd, appRelaunchEnd].compactMap { $0 }
+        return candidates.min()
+    }
+
     private func updateTimer() {
-        let needed = !state.holds.isEmpty || state.unplugGraceEnd != nil || appRelaunchEnd != nil
-        if needed && timer == nil {
-            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.tick() }
-            }
-            RunLoop.main.add(timer, forMode: .common)
-            self.timer = timer
-        } else if !needed {
+        guard let deadline = nextDeadline else {
             timer?.invalidate()
             timer = nil
+            timerFireDate = nil
+            return
         }
+        if timer != nil && timerFireDate == deadline { return }
+        timer?.invalidate()
+        let delay = max(0.05, deadline.timeIntervalSince(now()))
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        timer.tolerance = min(0.1, delay * 0.1)
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+        timerFireDate = deadline
     }
 
     // battery level history comes from these: every change in charge, power, lid, display or heat is one line
@@ -485,6 +500,7 @@ final class ClamperlEngine {
         hasShutDown = true
         timer?.invalidate()
         timer = nil
+        timerFireDate = nil
         powerMonitor.stop()
         appWatcher.stop()
         hardware.shutdown()

@@ -27,19 +27,23 @@ struct PowerSnapshot: Equatable, Sendable {
 final class PowerMonitor {
     private(set) var snapshot = PowerSnapshot()
     var onChange: ((PowerSnapshot, PowerSnapshot) -> Void)?
-    var onPoll: (() -> Void)?
 
     private var powerSourceRunLoopSource: CFRunLoopSource?
+    private var rootDomain: io_service_t = 0
     private var clamshellNotifyPort: IONotificationPortRef?
     private var clamshellNotifier: io_object_t = 0
     private var pollTimer: Timer?
     private var observers: [NSObjectProtocol] = []
+    private var workspaceObservers: [NSObjectProtocol] = []
+
+    nonisolated static let backstopPollInterval: TimeInterval = 60.0
 
     // kIOPMMessageClamshellStateChange, a function-style macro Swift can't import
     private nonisolated static let clamshellStateChangeMessage: UInt32 = 0xE003_4100
 
     func start() {
         stop()
+        rootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
         refresh()
 
         let context = Unmanaged.passUnretained(self).toOpaque()
@@ -74,10 +78,21 @@ final class PowerMonitor {
             }
         )
 
-        // backstop in case a clamshell or power notification is ever missed
-        let timer = Timer(timeInterval: 3.0, repeats: true) { [weak self] _ in
+        workspaceObservers.append(
+            NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.refresh() }
+            }
+        )
+
+        // slow coalesced backstop in case a clamshell or power notification is ever missed
+        let timer = Timer(timeInterval: Self.backstopPollInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
+        timer.tolerance = 10.0
         RunLoop.main.add(timer, forMode: .common)
         pollTimer = timer
     }
@@ -95,10 +110,16 @@ final class PowerMonitor {
             IONotificationPortDestroy(port)
             clamshellNotifyPort = nil
         }
+        if rootDomain != 0 {
+            IOObjectRelease(rootDomain)
+            rootDomain = 0
+        }
         pollTimer?.invalidate()
         pollTimer = nil
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         observers.removeAll()
+        workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        workspaceObservers.removeAll()
     }
 
     func refresh() {
@@ -111,21 +132,18 @@ final class PowerMonitor {
         next.isOnACPower = battery.isOnAC
         next.isCharging = battery.isCharging
         next.hasExternalDisplay = Self.detectExternalDisplay()
-        next.isClamshellClosed = Self.readClamshellClosed()
+        next.isClamshellClosed = readClamshellClosed()
         next.thermalState = ProcessInfo.processInfo.thermalState
 
         snapshot = next
         if next != previous {
             onChange?(previous, next)
         }
-        onPoll?()
     }
 
-    // reacts to the lid right away instead of waiting up to 3s for the poll (screen sat black on lid open)
+    // reacts to the lid right away instead of waiting for the backstop poll (screen sat black on lid open)
     private func startClamshellNotifications() {
-        let rootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
         guard rootDomain != 0 else { return }
-        defer { IOObjectRelease(rootDomain) }
         guard let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
 
         var notifier: io_object_t = 0
@@ -191,16 +209,21 @@ final class PowerMonitor {
         }
     }
 
-    private static func readClamshellClosed() -> Bool {
-        let rootDomain = IOServiceGetMatchingService(
-            kIOMainPortDefault,
-            IOServiceMatching("IOPMrootDomain")
-        )
-        guard rootDomain != 0 else { return false }
-        defer { IOObjectRelease(rootDomain) }
+    private func readClamshellClosed() -> Bool {
+        let service: io_service_t
+        let shouldRelease: Bool
+        if rootDomain != 0 {
+            service = rootDomain
+            shouldRelease = false
+        } else {
+            service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+            shouldRelease = true
+        }
+        guard service != 0 else { return false }
+        defer { if shouldRelease { IOObjectRelease(service) } }
 
         guard let prop = IORegistryEntryCreateCFProperty(
-            rootDomain,
+            service,
             "AppleClamshellState" as CFString,
             kCFAllocatorDefault,
             0

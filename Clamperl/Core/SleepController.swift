@@ -5,7 +5,7 @@ import IOKit.pwr_mgt
 @MainActor
 final class SleepController {
     private var assertionID: IOPMAssertionID = 0
-    private var watchdogProcess: Process?
+    private var watchdog: PrivilegedPmset.Watchdog?
     private(set) var isClamshellOverrideActive = false
     private(set) var hasPasswordlessPmset = false
 
@@ -53,7 +53,7 @@ final class SleepController {
                 PrivilegedPmset.removeMarker(Self.markerURL)
             }
         } else if !allowLidClosed && isClamshellOverrideActive {
-            Self.disableSleepInBackground()
+            disableSleepInBackground()
             isClamshellOverrideActive = false
         }
     }
@@ -64,7 +64,7 @@ final class SleepController {
             assertionID = 0
         }
         if isClamshellOverrideActive {
-            Self.disableSleepInBackground()
+            disableSleepInBackground()
             isClamshellOverrideActive = false
         }
     }
@@ -78,6 +78,8 @@ final class SleepController {
         if hasPasswordlessPmset {
             if PrivilegedPmset.setSync(Self.disableSleepKey, false) {
                 PrivilegedPmset.removeMarker(Self.markerURL)
+                watchdog?.stop()
+                watchdog = nil
             }
         }
     }
@@ -141,8 +143,12 @@ final class SleepController {
     private nonisolated static let disableSleepKey = "disablesleep"
     private nonisolated static var markerURL: URL { PrivilegedPmset.markerURL("clamshell-active") }
 
-    private static func disableSleepInBackground() {
-        PrivilegedPmset.resetInBackground(disableSleepKey, marker: markerURL)
+    private func disableSleepInBackground() {
+        let currentWatchdog = watchdog
+        watchdog = nil
+        PrivilegedPmset.resetInBackground(Self.disableSleepKey, marker: Self.markerURL) {
+            currentWatchdog?.stop()
+        }
     }
 
     private func recoverStaleOverride() {
@@ -151,9 +157,9 @@ final class SleepController {
     }
 
     private func startWatchdog() {
-        if let existing = watchdogProcess, existing.isRunning {
+        if let existing = watchdog, existing.isRunning {
             return
         }
-        watchdogProcess = PrivilegedPmset.startWatchdog(Self.disableSleepKey, marker: Self.markerURL)
+        watchdog = PrivilegedPmset.startWatchdog(Self.disableSleepKey, marker: Self.markerURL)
     }
 }

@@ -26,6 +26,7 @@ final class AppWatcher {
 
     private var observers: [NSObjectProtocol] = []
     private var iconCache: [String: NSImage?] = [:]
+    private var cachedRegularApps: [ApprovedApp]?
 
     func start() {
         refresh()
@@ -43,7 +44,9 @@ final class AppWatcher {
     }
 
     func refresh() {
-        let ids = Set(NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }.compactMap(\.bundleIdentifier))
+        let apps = NSWorkspace.shared.runningApplications
+        let ids = Set(apps.filter { !$0.isTerminated }.compactMap(\.bundleIdentifier))
+        cachedRegularApps = Self.extractRegularApps(from: apps)
         guard ids != runningIDs else { return }
         runningIDs = ids
         onChange?()
@@ -51,9 +54,16 @@ final class AppWatcher {
 
     /// Dock apps that are running right now, for the add menu.
     func runningApps() -> [ApprovedApp] {
+        if let cached = cachedRegularApps { return cached }
+        let regular = Self.extractRegularApps(from: NSWorkspace.shared.runningApplications)
+        cachedRegularApps = regular
+        return regular
+    }
+
+    private static func extractRegularApps(from apps: [NSRunningApplication]) -> [ApprovedApp] {
         var seen = Set<String>()
-        return NSWorkspace.shared.runningApplications
-            .filter { !$0.isTerminated && $0.activationPolicy == .regular }
+        return apps
+            .filter { $0.activationPolicy == .regular && !$0.isTerminated }
             .compactMap { app -> ApprovedApp? in
                 guard let bid = app.bundleIdentifier, bid != Bundle.main.bundleIdentifier, seen.insert(bid).inserted else { return nil }
                 return ApprovedApp(bundleIdentifier: bid, name: app.localizedName ?? bid)
