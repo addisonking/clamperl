@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Shared plumbing for the narrow `sudo -n pmset -a <key> 0|1` calls the clamshell helper allows,
@@ -43,10 +44,11 @@ enum PrivilegedPmset {
         queue.sync { set(key, enabled) }
     }
 
-    nonisolated static func resetInBackground(_ key: String, marker: URL) {
+    nonisolated static func resetInBackground(_ key: String, marker: URL, onSuccess: (@Sendable () -> Void)? = nil) {
         queue.async {
             if set(key, false) {
                 removeMarker(marker)
+                onSuccess?()
             }
         }
     }
@@ -134,8 +136,29 @@ enum PrivilegedPmset {
         return String(decoding: name.prefix(Int(length)), as: UTF8.self) == ProcessInfo.processInfo.processName
     }
 
-    /// Spawns a shell that waits for this process to die, then resets `key` if we still own the marker.
-    nonisolated static func startWatchdog(_ key: String, marker: URL) -> Process? {
+    final class Watchdog: @unchecked Sendable {
+        let process: Process
+        private let keepAlive: FileHandle
+
+        init(process: Process, keepAlive: FileHandle) {
+            self.process = process
+            self.keepAlive = keepAlive
+        }
+
+        var isRunning: Bool { process.isRunning }
+
+        func stop() {
+            try? keepAlive.close()
+        }
+    }
+
+    /// Spawns a shell blocked on a pipe from this process (0 CPU/wakeups). When this process exits or crashes,
+    /// the kernel closes the pipe, waking the shell immediately to reset `key` if we still own the marker.
+    nonisolated static func startWatchdog(_ key: String, marker: URL) -> Watchdog? {
+        let pipe = Pipe()
+        // ensure no other child process inherits the write end and keeps the watchdog waiting after we die
+        _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC)
+
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/sh")
         proc.arguments = [
@@ -146,12 +169,17 @@ enum PrivilegedPmset {
             "\(ProcessInfo.processInfo.processIdentifier)",
             key,
         ]
+        proc.standardInput = pipe.fileHandleForReading
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
         do {
             try proc.run()
-            return proc
+            // parent doesn't read from this pipe; close our copy of the read end
+            try? pipe.fileHandleForReading.close()
+            return Watchdog(process: proc, keepAlive: pipe.fileHandleForWriting)
         } catch {
+            try? pipe.fileHandleForReading.close()
+            try? pipe.fileHandleForWriting.close()
             ClamperlLog.sleep.error("watchdog failed to start: \(error.localizedDescription, privacy: .public)")
             return nil
         }
@@ -161,7 +189,7 @@ enum PrivilegedPmset {
     marker="$1"
     owner="$2"
     key="$3"
-    while kill -0 "$owner" 2>/dev/null; do sleep 2; done
+    IFS= read -r _ || true
     if [ "$(cat "$marker" 2>/dev/null)" = "$owner" ]; then
       if /usr/bin/sudo -n /usr/bin/pmset -a "$key" 0; then
         rm -f "$marker"

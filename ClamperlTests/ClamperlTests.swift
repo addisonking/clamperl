@@ -405,6 +405,36 @@ struct EngineTests {
         rig.power(power(ac: true))
         #expect(rig.engine.isAwake)
     }
+
+    @Test func nextDeadlineTracksEarliestPendingExpiry() {
+        let rig = Rig()
+        rig.power(power(ac: true))
+        #expect(rig.engine.nextDeadline == nil)
+
+        rig.engine.hold(reason: "Long", seconds: 600)
+        #expect(rig.engine.nextDeadline == rig.date.addingTimeInterval(600))
+
+        rig.openApp()
+        rig.power(power())
+        // unplug grace (300s) is sooner than the 600s hold
+        #expect(rig.engine.nextDeadline == rig.date.addingTimeInterval(ClamperlEngine.unplugGraceSeconds))
+
+        rig.quitApp()
+        // app relaunch wait (30s) is sooner still
+        #expect(rig.engine.nextDeadline == rig.date.addingTimeInterval(ClamperlEngine.appRelaunchSeconds))
+
+        rig.advance(ClamperlEngine.appRelaunchSeconds)
+        #expect(rig.engine.nextDeadline == rig.date.addingTimeInterval(600 - ClamperlEngine.appRelaunchSeconds))
+
+        rig.advance(600)
+        #expect(rig.engine.nextDeadline == nil)
+    }
+
+    @Test func menuBarIconsAreCached() {
+        for icon in [MenuBarIcon.idle, .awake, .aboutToSleep, .warning] {
+            #expect(icon.image === icon.image)
+        }
+    }
 }
 
 // random events against the safety rules, so states nobody wrote a test for still can't go wrong
@@ -759,6 +789,23 @@ struct SystemTests {
         #expect(!PrivilegedPmset.isLiveClamperl(other.processIdentifier))
         #expect(!PrivilegedPmset.isOwnedByAnotherInstance(marker))
         #expect(!PrivilegedPmset.isOwnedByAnotherInstance(dir.appendingPathComponent("missing")))
+    }
+
+    @Test func pipeWatchdogBlocksUntilStoppedThenExitsImmediately() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clamperl-wd-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // no marker file, so closing the pipe wakes the watchdog and it exits without calling sudo
+        let marker = dir.appendingPathComponent("missing-marker")
+        let wd = try #require(PrivilegedPmset.startWatchdog("disablesleep", marker: marker))
+        #expect(wd.isRunning)
+
+        let started = Date()
+        wd.stop()
+        wd.process.waitUntilExit()
+        #expect(!wd.isRunning)
+        #expect(Date().timeIntervalSince(started) < 1.0)
     }
 
     @Test func updateCheckerParsesNewerReleaseAndIgnoresCurrent() {

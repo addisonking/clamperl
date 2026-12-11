@@ -24,7 +24,10 @@ final class BrightnessController {
     // so the level to restore comes from a few seconds of open-lid readings rather than the one at close
     private var recentDisplayLevels: [(at: Date, value: Float)] = []
     private var sampleTimer: Timer?
+    private var cachedBuiltinDisplayID: CGDirectDisplayID?
     nonisolated static let sampleWindow: TimeInterval = 5
+    nonisolated static let displaySampleInterval: TimeInterval = 2.0
+    nonisolated static let keyboardSampleInterval: TimeInterval = 30.0
 
     // macOS sometimes leaves the keys dark after the lid opens (seen undocking with the lid shut), so the
     // open-lid level is tracked and put back if they're still at 0 once things settle
@@ -103,7 +106,7 @@ final class BrightnessController {
         isDimmed = hasPendingRestore
     }
 
-    /// Samples the display once a second while a dim could happen, so `dimForPowerSaving` has pre-close levels.
+    /// Samples the display every couple seconds while a dim could happen, so `dimForPowerSaving` has pre-close levels.
     func setSampling(_ active: Bool) {
         guard active else {
             sampleTimer?.invalidate()
@@ -113,15 +116,17 @@ final class BrightnessController {
         }
         guard sampleTimer == nil else { return }
         sampleDisplay()
-        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: Self.displaySampleInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.sampleDisplay() }
         }
+        timer.tolerance = 0.3
         RunLoop.main.add(timer, forMode: .common)
         sampleTimer = timer
     }
 
     /// Call on launch and on every lid change, whether or not a session is running.
     func lidStateChanged(closed: Bool, justOpened: Bool) {
+        cachedBuiltinDisplayID = nil
         keyboardReapplyTask?.cancel()
         keyboardReapplyTask = nil
         keyboardSampleTimer?.invalidate()
@@ -153,9 +158,10 @@ final class BrightnessController {
 
     private func startKeyboardSampling() {
         sampleKeyboard()
-        let timer = Timer(timeInterval: 3.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: Self.keyboardSampleInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.sampleKeyboard() }
         }
+        timer.tolerance = 5.0
         RunLoop.main.add(timer, forMode: .common)
         keyboardSampleTimer = timer
     }
@@ -184,19 +190,29 @@ final class BrightnessController {
     }
 
     private func builtinDisplayID() -> CGDirectDisplayID? {
+        if let cached = cachedBuiltinDisplayID, CGDisplayIsBuiltin(cached) != 0 {
+            return cached
+        }
         var displayCount: UInt32 = 0
         CGGetOnlineDisplayList(0, nil, &displayCount)
-        guard displayCount > 0 else { return nil }
+        guard displayCount > 0 else {
+            cachedBuiltinDisplayID = nil
+            return nil
+        }
 
         var displays = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
         CGGetOnlineDisplayList(displayCount, &displays, &displayCount)
-        return displays.first { CGDisplayIsBuiltin($0) != 0 }
+        let id = displays.first { CGDisplayIsBuiltin($0) != 0 }
+        cachedBuiltinDisplayID = id
+        return id
     }
 
     private func currentDisplayBrightness(displayID: CGDirectDisplayID) -> Float? {
         guard let fn = getDisplayBrightnessFn else { return nil }
         var value: Float = 0
-        return fn(displayID, &value) == 0 ? value : nil
+        if fn(displayID, &value) == 0 { return value }
+        cachedBuiltinDisplayID = nil
+        return nil
     }
 
     private func currentKeyboardBrightness() -> Float? {
